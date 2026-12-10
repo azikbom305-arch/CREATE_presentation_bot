@@ -13,8 +13,7 @@ client = genai.Client(api_key=GEMINI_API_KEY)
 # Asosiy va zaxira modellar ketma-ketligi
 MODELS_FALLBACK = [
     "gemini-3.5-flash-lite",
-    "gemini-2.5-flash-lite",
-    "gemini-2.5-flash",
+    "gemini-3.5-flash",
 ]
 
 
