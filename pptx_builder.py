@@ -9,9 +9,11 @@ from pptx.enum.shapes import MSO_SHAPE
 
 THEMES = {
     "modern_dark": {
-        "bg": RGBColor(18, 22, 33),
-        "card": RGBColor(28, 34, 50),
+        "bg": RGBColor(15, 23, 42),
+        "card": RGBColor(30, 41, 59),
+        "card_alt": RGBColor(23, 33, 50),
         "accent": RGBColor(56, 189, 248),
+        "accent_soft": RGBColor(14, 116, 144),
         "title": RGBColor(255, 255, 255),
         "text": RGBColor(226, 232, 240),
         "muted": RGBColor(148, 163, 184),
@@ -19,7 +21,9 @@ THEMES = {
     "clean_light": {
         "bg": RGBColor(248, 250, 252),
         "card": RGBColor(255, 255, 255),
+        "card_alt": RGBColor(241, 245, 249),
         "accent": RGBColor(37, 99, 235),
+        "accent_soft": RGBColor(219, 234, 254),
         "title": RGBColor(15, 23, 42),
         "text": RGBColor(51, 65, 85),
         "muted": RGBColor(100, 116, 139),
@@ -27,7 +31,9 @@ THEMES = {
     "corporate_blue": {
         "bg": RGBColor(240, 244, 248),
         "card": RGBColor(255, 255, 255),
+        "card_alt": RGBColor(226, 232, 240),
         "accent": RGBColor(14, 116, 144),
+        "accent_soft": RGBColor(207, 250, 254),
         "title": RGBColor(12, 74, 110),
         "text": RGBColor(30, 41, 59),
         "muted": RGBColor(71, 85, 105),
@@ -35,7 +41,9 @@ THEMES = {
     "academic_green": {
         "bg": RGBColor(244, 247, 245),
         "card": RGBColor(255, 255, 255),
+        "card_alt": RGBColor(220, 252, 231),
         "accent": RGBColor(21, 128, 61),
+        "accent_soft": RGBColor(187, 247, 208),
         "title": RGBColor(20, 83, 45),
         "text": RGBColor(31, 41, 55),
         "muted": RGBColor(75, 85, 99),
@@ -50,27 +58,94 @@ def _set_bg(slide, color: RGBColor):
     fill.fore_color.rgb = color
 
 
-def _add_accent_bar(slide, left, top, width, height, color: RGBColor):
-    shape = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, left, top, width, height)
+def _add_rect(slide, shape_type, left, top, width, height, fill_color: RGBColor, border_color: RGBColor = None):
+    shape = slide.shapes.add_shape(shape_type, left, top, width, height)
     shape.fill.solid()
-    shape.fill.fore_color.rgb = color
-    shape.line.fill.background()
+    shape.fill.fore_color.rgb = fill_color
+    if border_color:
+        shape.line.color.rgb = border_color
+        shape.line.width = Pt(1.2)
+    else:
+        shape.line.fill.background()
     return shape
 
 
-def _insert_picture(slide, img_source, left, top, width):
-    if not img_source:
-        return
+def _extract_image_stream(img_obj):
+    """dict, BytesIO, bytes yoki str ko'rinishidagi rasmni ochiq stream ko'rinishiga keltiradi."""
+    if not img_obj:
+        return None, ""
+    source_caption = ""
+    raw = img_obj
+
+    if isinstance(img_obj, dict):
+        source_caption = str(img_obj.get("source_text", "")).strip()
+        raw = img_obj.get("image_bytes") or img_obj.get("image_path") or img_obj.get("image")
+
+    if not raw:
+        return None, source_caption
+
+    if isinstance(raw, (bytes, bytearray)):
+        return io.BytesIO(raw), source_caption
+    if hasattr(raw, "read"):
+        try:
+            raw.seek(0)
+            return io.BytesIO(raw.read()), source_caption
+        except Exception:
+            return None, source_caption
+    if isinstance(raw, str) and os.path.exists(raw):
+        return raw, source_caption
+
+    return None, source_caption
+
+
+def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
+    """Rasmni ramka bilan chiroyli va proporsional joylashtiradi."""
+    if not stream:
+        return False
     try:
-        if isinstance(img_source, (bytes, bytearray)):
-            slide.shapes.add_picture(io.BytesIO(img_source), left, top, width=width)
-        elif hasattr(img_source, "read"):
-            img_source.seek(0)
-            slide.shapes.add_picture(img_source, left, top, width=width)
-        elif isinstance(img_source, str) and os.path.exists(img_source):
-            slide.shapes.add_picture(img_source, left, top, width=width)
+        # Orqa fon ramkasi
+        _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, left, top, box_w, box_h, theme["card"], theme["accent"])
+        pad = Inches(0.12)
+        pic = slide.shapes.add_picture(stream, left + pad, top + pad, width=box_w - pad * 2)
+        # Agar rasm balandligi ramkadan oshib ketsa, balandlik bo'yicha moslaymiz
+        max_h = box_h - pad * 2
+        if pic.height > max_h:
+            ratio = max_h / pic.height
+            pic.height = int(max_h)
+            pic.width = int(pic.width * ratio)
+            pic.left = int(left + (box_w - pic.width) / 2)
+        else:
+            pic.top = int(top + (box_h - pic.height) / 2)
+        return True
     except Exception:
-        pass
+        return False
+
+
+def _add_footer(slide, idx: int, total: int, text_source: str, img_source: str, theme):
+    """Slayd ostiga manba va sahifa raqamini yozadi."""
+    parts = []
+    if text_source:
+        parts.append(f"Manba: {text_source[:65]}")
+    if img_source:
+        parts.append(img_source[:55])
+    footer_str = "  |  ".join(parts)
+
+    if footer_str:
+        fbox = slide.shapes.add_textbox(Inches(0.7), Inches(6.95), Inches(10.8), Inches(0.35))
+        ftf = fbox.text_frame
+        fp = ftf.paragraphs[0]
+        fp.text = footer_str
+        fp.font.size = Pt(10)
+        fp.font.color.rgb = theme["muted"]
+
+    num_box = slide.shapes.add_textbox(Inches(11.7), Inches(6.95), Inches(0.95), Inches(0.35))
+    ntf = num_box.text_frame
+    np = ntf.paragraphs[0]
+    np.alignment = PP_ALIGN.RIGHT
+    np.text = f"{idx + 1} / {total}"
+    np.font.size = Pt(11)
+    np.font.bold = True
+    np.font.color.rgb = theme["accent"]
 
 
 def build_pptx_file(
@@ -89,7 +164,6 @@ def build_pptx_file(
     if not isinstance(slide_images, list):
         slide_images = []
 
-    # content_data dict bo'lsa (main_title, subtitle, slides), uni to'g'ri ajratib olamiz
     if isinstance(content_data, dict):
         main_title = str(content_data.get("main_title") or content_data.get("title") or "Taqdimot").strip()
         main_subtitle = str(content_data.get("subtitle", "")).strip()
@@ -104,6 +178,7 @@ def build_pptx_file(
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank_layout = prs.slide_layouts[6]
+    total_slides = len(slides_list)
 
     for idx, item in enumerate(slides_list):
         if isinstance(item, str):
@@ -116,37 +191,42 @@ def build_pptx_file(
 
         title_text = str(item.get("title") or item.get("heading") or f"{idx + 1}-slayd").strip()
         subtitle_text = str(item.get("subtitle", "")).strip()
+        text_source = str(item.get("source", "")).strip()
         bullets = (
             item.get("bullet_points")
             or item.get("bullets")
             or item.get("points")
             or item.get("content")
-            or item.get("text")
             or []
         )
         if isinstance(bullets, str):
             bullets = [line.strip("-• ") for line in bullets.splitlines() if line.strip()]
+        if not bullets and subtitle_text and idx > 0:
+            bullets = [subtitle_text]
 
-        # Rasmni item ichidan yoki slide_images ro'yxatidan olamiz
-        img_source = item.get("image_path") or item.get("image")
-        if not img_source and idx > 0 and (idx - 1) < len(slide_images):
-            img_source = slide_images[idx - 1]
-        elif not img_source and idx == 0 and len(slide_images) > len(slides_list) - 1:
-            img_source = slide_images[0]
+        # Rasmni olamiz (ichki slaydlar 1-dan boshlanadi, slide_images esa 0-dan)
+        raw_img = item.get("image_path") or item.get("image")
+        if not raw_img and idx > 0 and (idx - 1) < len(slide_images):
+            raw_img = slide_images[idx - 1]
+        elif not raw_img and idx == 0 and len(slide_images) >= total_slides:
+            raw_img = slide_images[0]
 
-        has_image = bool(img_source)
+        img_stream, img_caption = _extract_image_stream(raw_img)
 
-        # 1-slayd: Muqova
+        # ==================== 1-SLAYD: MUQOVA ====================
         if idx == 0:
-            _add_accent_bar(slide, Inches(0.8), Inches(1.4), Inches(0.14), Inches(4.7), theme["accent"])
+            # Dekorativ yon chiziq
+            _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.8), Inches(1.3), Inches(0.15), Inches(4.9), theme["accent"])
 
-            title_width = Inches(7.2) if has_image else Inches(11.2)
-            tb = slide.shapes.add_textbox(Inches(1.2), Inches(1.6), title_width, Inches(2.6))
+            has_cover_img = bool(img_stream)
+            title_w = Inches(7.1) if has_cover_img else Inches(11.3)
+
+            tb = slide.shapes.add_textbox(Inches(1.2), Inches(1.5), title_w, Inches(4.5))
             tf = tb.text_frame
             tf.word_wrap = True
             p = tf.paragraphs[0]
             p.text = title_text
-            p.font.size = Pt(40)
+            p.font.size = Pt(38)
             p.font.bold = True
             p.font.color.rgb = theme["title"]
 
@@ -154,8 +234,8 @@ def build_pptx_file(
             if sub:
                 p_sub = tf.add_paragraph()
                 p_sub.text = sub
-                p_sub.space_before = Pt(18)
-                p_sub.font.size = Pt(20)
+                p_sub.space_before = Pt(20)
+                p_sub.font.size = Pt(19)
                 p_sub.font.color.rgb = theme["muted"]
 
             if author_name:
@@ -166,68 +246,117 @@ def build_pptx_file(
                 p_auth.font.bold = True
                 p_auth.font.color.rgb = theme["accent"]
 
-            if has_image:
-                _insert_picture(slide, img_source, Inches(8.7), Inches(1.4), Inches(3.9))
+            if has_cover_img:
+                _place_picture_box(slide, img_stream, Inches(8.6), Inches(1.5), Inches(4.0), Inches(4.4), theme)
+
+            _add_footer(slide, idx, total_slides, "", img_caption, theme)
             continue
 
-        # Qolgan slaydlar
-        _add_accent_bar(slide, Inches(0.7), Inches(0.55), Inches(0.12), Inches(0.65), theme["accent"])
-
-        header_box = slide.shapes.add_textbox(Inches(0.95), Inches(0.45), Inches(11.5), Inches(0.85))
+        # ==================== ICHKI SLAYDLAR (3 XIL MAKET) ====================
+        # Sarlavha qismi
+        _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.7), Inches(0.52), Inches(0.12), Inches(0.68), theme["accent"])
+        header_box = slide.shapes.add_textbox(Inches(0.95), Inches(0.42), Inches(11.6), Inches(0.88))
         htf = header_box.text_frame
         htf.word_wrap = True
         hp = htf.paragraphs[0]
         hp.text = title_text
-        hp.font.size = Pt(28)
+        hp.font.size = Pt(26)
         hp.font.bold = True
         hp.font.color.rgb = theme["title"]
 
-        card_width = Inches(7.3) if has_image else Inches(11.9)
-        card = slide.shapes.add_shape(
-            MSO_SHAPE.ROUNDED_RECTANGLE,
-            Inches(0.7),
-            Inches(1.5),
-            card_width,
-            Inches(5.3),
-        )
-        card.fill.solid()
-        card.fill.fore_color.rgb = theme["card"]
-        card.line.fill.background()
+        # Maket turini slayd tartib raqamiga qarab almashtiramiz:
+        # 0 -> O'ngda rasm, chapda matn kartasi
+        # 1 -> Chapda rasm, o'ngda matn kartasi
+        # 2 -> Raqamli alohida bloklar (01, 02, 03...) + o'ngda rasm
+        layout_mode = (idx - 1) % 3
 
-        content_box = slide.shapes.add_textbox(
-            Inches(1.05),
-            Inches(1.8),
-            card_width - Inches(0.7),
-            Inches(4.7),
-        )
-        ctf = content_box.text_frame
-        ctf.word_wrap = True
-        ctf.vertical_anchor = MSO_ANCHOR.TOP
+        if layout_mode == 2:
+            # --- MAKET C: Raqamli alohida kartochkalar ---
+            area_w = Inches(7.4) if img_stream else Inches(11.9)
+            visible_bullets = bullets[:4]
+            count = max(1, len(visible_bullets))
+            gap = Inches(0.18)
+            total_h = Inches(5.25)
+            item_h = (total_h - gap * (count - 1)) / count
 
-        if not bullets and subtitle_text:
-            bullets = [subtitle_text]
+            for b_idx, point in enumerate(visible_bullets):
+                top_pos = Inches(1.48) + b_idx * (item_h + gap)
+                _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.7), top_pos, area_w, item_h, theme["card"])
 
-        for b_idx, point in enumerate(bullets[:6]):
-            p = ctf.paragraphs[0] if b_idx == 0 else ctf.add_paragraph()
-            p.text = f"•  {str(point).strip()}"
-            p.font.size = Pt(19) if len(bullets) <= 4 else Pt(16)
-            p.font.color.rgb = theme["text"]
-            p.space_after = Pt(14)
+                # Raqamli nishon (01, 02...)
+                badge = _add_rect(
+                    slide,
+                    MSO_SHAPE.ROUNDED_RECTANGLE,
+                    Inches(0.9),
+                    top_pos + (item_h - Inches(0.55)) / 2,
+                    Inches(0.65),
+                    Inches(0.55),
+                    theme["accent"],
+                )
+                btf = badge.text_frame
+                bp = btf.paragraphs[0]
+                bp.alignment = PP_ALIGN.CENTER
+                bp.text = f"0{b_idx + 1}"
+                bp.font.size = Pt(15)
+                bp.font.bold = True
+                bp.font.color.rgb = theme["bg"]
 
-        if has_image:
-            _insert_picture(slide, img_source, Inches(8.35), Inches(1.5), Inches(4.25))
+                tbox = slide.shapes.add_textbox(
+                    Inches(1.75),
+                    top_pos + Inches(0.1),
+                    area_w - Inches(1.25),
+                    item_h - Inches(0.2),
+                )
+                ttf = tbox.text_frame
+                ttf.word_wrap = True
+                ttf.vertical_anchor = MSO_ANCHOR.MIDDLE
+                tp = ttf.paragraphs[0]
+                tp.text = str(point).strip()
+                tp.font.size = Pt(16) if count >= 4 else Pt(18)
+                tp.font.color.rgb = theme["text"]
 
-        num_box = slide.shapes.add_textbox(Inches(11.8), Inches(6.95), Inches(0.9), Inches(0.35))
-        ntf = num_box.text_frame
-        np = ntf.paragraphs[0]
-        np.alignment = PP_ALIGN.RIGHT
-        np.text = f"{idx + 1} / {len(slides_list)}"
-        np.font.size = Pt(12)
-        np.font.color.rgb = theme["muted"]
+            if img_stream:
+                _place_picture_box(slide, img_stream, Inches(8.35), Inches(1.48), Inches(4.28), Inches(5.25), theme)
 
-    file_path = os.path.join(output_dir, f"presentation_{uuid.uuid4().hex[:8]}.pptx")
-    prs.save(file_path)
-    return file_path
+        else:
+            # --- MAKET A (O'ngda rasm) yoki MAKET B (Chapda rasm) ---
+            image_on_left = (layout_mode == 1) and bool(img_stream)
+
+            if img_stream:
+                if image_on_left:
+                    img_left = Inches(0.7)
+                    card_left = Inches(5.25)
+                else:
+                    card_left = Inches(0.7)
+                    img_left = Inches(8.35)
+                card_w = Inches(7.38)
+                _place_picture_box(slide, img_stream, img_left, Inches(1.48), Inches(4.28), Inches(5.25), theme)
+            else:
+                card_left = Inches(0.7)
+                card_w = Inches(11.9)
+
+            # Oxirgi slaydda aksent ramka beramiz
+            border = theme["accent"] if idx == total_slides - 1 else None
+            _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, card_left, Inches(1.48), card_w, Inches(5.25), theme["card"], border)
+
+            content_box = slide.shapes.add_textbox(
+                card_left + Inches(0.35),
+                Inches(1.75),
+                card_w - Inches(0.7),
+                Inches(4.75),
+            )
+            ctf = content_box.text_frame
+            ctf.word_wrap = True
+            ctf.vertical_anchor = MSO_ANCHOR.TOP
+
+            for b_idx, point in enumerate(bullets[:5]):
+                p = ctf.paragraphs[0] if b_idx == 0 else ctf.add_paragraph()
+                p.text = f"▸  {str(point).strip()}"
+                p.font.size = Pt(18) if len(bullets) <= 4 else Pt(16)
+                p.font.color.rgb = theme["text"]
+                p.space_after = Pt(15)
+
+        _add_footer(slide, idx, total_slides, text_source, img_caption, theme)
 
     file_path = os.path.join(output_dir, f"presentation_{uuid.uuid4().hex[:8]}.pptx")
     prs.save(file_path)
