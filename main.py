@@ -5,15 +5,7 @@ import re
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
-from aiogram.types import (
-    Message,
-    CallbackQuery,
-    BufferedInputFile,
-    ReplyKeyboardMarkup,
-    KeyboardButton,
-    InlineKeyboardMarkup,
-    InlineKeyboardButton,
-)
+from aiogram.types import Message, CallbackQuery, BufferedInputFile, FSInputFile
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from config import BOT_TOKEN
@@ -233,8 +225,8 @@ async def handle_topic_request(message: Message) -> None:
 
         # Fayl nomini xavfsiz holatga keltiramiz
         safe_filename = re.sub(r'[\\/*?:"<>|]', "", topic)[:45].strip() or "taqdimot"
-       with open(pptx_stream, "rb") as f:
-        document = BufferedInputFile(f.read(), filename=f"{safe_filename}.pptx")
+        with open(pptx_stream, "rb") as f:
+            document = BufferedInputFile(f.read(), filename=f"{safe_filename}.pptx")
 
         await message.answer_document(
             document=document,
