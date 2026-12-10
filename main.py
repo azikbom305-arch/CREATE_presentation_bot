@@ -5,7 +5,18 @@ import re
 from aiohttp import web
 from aiogram import Bot, Dispatcher, F
 from aiogram.filters import CommandStart, Command
-from aiogram.types import Message, CallbackQuery, BufferedInputFile, FSInputFile, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.fsm.context import FSMContext
+from aiogram.fsm.state import State, StatesGroup
+from aiogram.fsm.storage.memory import MemoryStorage
+from aiogram.types import (
+    Message,
+    CallbackQuery,
+    BufferedInputFile,
+    FSInputFile,
+    ReplyKeyboardMarkup,
+    KeyboardButton,
+    InlineKeyboardMarkup,
+)
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
 from config import BOT_TOKEN
@@ -19,7 +30,11 @@ from pptx_builder import build_pptx_file
 logging.basicConfig(level=logging.INFO)
 
 bot = Bot(token=BOT_TOKEN)
-dp = Dispatcher()
+dp = Dispatcher(storage=MemoryStorage())
+
+
+class SettingsState(StatesGroup):
+    waiting_for_slide_count = State()
 
 
 # ================= KLAVIATURALAR =================
@@ -28,7 +43,7 @@ def get_main_menu() -> ReplyKeyboardMarkup:
     """Pastki asosiy menyu tugmalari."""
     return ReplyKeyboardMarkup(
         keyboard=[
-            [KeyboardButton(text="⚙️ Sozlamalar"), KeyboardButton(text="ℹ️ Yordam")]
+            [KeyboardButton(text="🔄 Start"), KeyboardButton(text="⚙️ Sozlamalar"), KeyboardButton(text="ℹ️ Yordam")]
         ],
         resize_keyboard=True
     )
@@ -54,14 +69,18 @@ def build_settings_keyboard(settings: dict) -> InlineKeyboardMarkup:
         mark = "✅ " if count == c else ""
         builder.button(text=f"{mark}{c} slayd", callback_data=f"set_count:{c}")
 
+    # Qo'lda kiritish tugmasi (agar boshqa son tanlangan bo'lsa ✅ chiqadi)
+    custom_mark = "✅ " if count not in counts else ""
+    builder.button(text=f"{custom_mark}✏️ Qo'lda kiritish ({count})", callback_data="set_custom_count")
+
     # 3. Rasm manbasi qatori
     net_mark = "✅ " if img_src == "internet" else ""
     ai_mark = "✅ " if img_src == "ai" else ""
     builder.button(text=f"{net_mark}🌐 Internet rasmlari", callback_data="set_img:internet")
     builder.button(text=f"{ai_mark}🎨 AI rasmlar", callback_data="set_img:ai")
 
-    # Tugmalarni qatorlarga joylashtiramiz: 3 ta til, 4 ta son, 2 ta rasm turi
-    builder.adjust(3, 4, 2)
+    # Tugmalarni qatorlarga joylashtiramiz: 3 ta til, 4 ta tayyor son, 1 ta qo'lda kiritish, 2 ta rasm turi
+    builder.adjust(3, 4, 1, 2)
     return builder.as_markup()
 
 
@@ -80,7 +99,9 @@ def format_settings_text(settings: dict) -> str:
 # ================= BUYRUQLAR VA SOZLAMALAR =================
 
 @dp.message(CommandStart())
-async def cmd_start(message: Message) -> None:
+@dp.message(F.text == "🔄 Start")
+async def cmd_start(message: Message, state: FSMContext) -> None:
+    await state.clear()
     settings = await get_user_settings(message.from_user.id)
     await message.answer(
         f"Assalomu alaykum, **{message.from_user.first_name}**! 👋\n\n"
@@ -97,7 +118,8 @@ async def cmd_start(message: Message) -> None:
 
 @dp.message(Command("help"))
 @dp.message(F.text == "ℹ️ Yordam")
-async def cmd_help(message: Message) -> None:
+async def cmd_help(message: Message, state: FSMContext) -> None:
+    await state.clear()
     await message.answer(
         "📚 **Botdan foydalanish qo'llanmasi:**\n\n"
         "1. Istalgan mavzuni matn shaklida yuboring.\n"
@@ -105,14 +127,15 @@ async def cmd_help(message: Message) -> None:
         "3. Gemini AI ma'lumotlarni tahlil qilib, slaydlarga ajratadi.\n"
         "4. Tanlovingizga ko'ra internetdan ochiq litsenziyali rasmlar yoki AI chizgan rasmlar joylanadi.\n"
         "5. Har bir slayd pastida manba havolasi va rasm muallifi ko'rsatiladi.\n\n"
-        "⚙️ **Sozlamalar** tugmasi orqali tilni, slaydlar sonini va rasm turini o'zgartirishingiz mumkin.",
+        "⚙️ **Sozlamalar** tugmasi orqali tilni, slaydlar sonini (tayyor yoki qo'lda kiritish) va rasm turini o'zgartirishingiz mumkin.",
         parse_mode="Markdown"
     )
 
 
 @dp.message(Command("settings"))
 @dp.message(F.text == "⚙️ Sozlamalar")
-async def cmd_settings(message: Message) -> None:
+async def cmd_settings(message: Message, state: FSMContext) -> None:
+    await state.clear()
     settings = await get_user_settings(message.from_user.id)
     await message.answer(
         format_settings_text(settings),
@@ -121,8 +144,51 @@ async def cmd_settings(message: Message) -> None:
     )
 
 
+@dp.callback_query(F.data == "set_custom_count")
+async def ask_custom_slide_count(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.set_state(SettingsState.waiting_for_slide_count)
+    await callback.message.answer(
+        "✏️ **Nechta slayd kerakligini raqam bilan yozib yuboring** (3 dan 25 gacha):\n"
+        "*(Masalan: `7`, `9` yoki `15`)*",
+        parse_mode="Markdown"
+    )
+    await callback.answer()
+
+
+@dp.message(SettingsState.waiting_for_slide_count)
+async def process_custom_slide_count(message: Message, state: FSMContext) -> None:
+    text = (message.text or "").strip()
+    if not text.isdigit():
+        await message.answer(
+            "⚠️ Iltimos, faqat **raqam** yuboring (masalan: `7` yoki `14`).\n"
+            "Bekor qilish uchun **🔄 Start** tugmasini bosing.",
+            parse_mode="Markdown"
+        )
+        return
+
+    count = int(text)
+    if count < 3 or count > 25:
+        await message.answer(
+            "⚠️ Slaydlar soni **3 dan 25 gacha** bo'lishi kerak. Qaytadan kiriting:",
+            parse_mode="Markdown"
+        )
+        return
+
+    user_id = message.from_user.id
+    await update_user_setting(user_id, "slide_count", count)
+    await state.clear()
+
+    updated = await get_user_settings(user_id)
+    await message.answer(
+        f"✅ Slaydlar soni **{count} ta** qilib saqlandi!\n\n" + format_settings_text(updated),
+        parse_mode="Markdown",
+        reply_markup=build_settings_keyboard(updated)
+    )
+
+
 @dp.callback_query(F.data.startswith("set_"))
-async def handle_settings_callback(callback: CallbackQuery) -> None:
+async def handle_settings_callback(callback: CallbackQuery, state: FSMContext) -> None:
+    await state.clear()
     user_id = callback.from_user.id
     action, value = callback.data.split(":", 1)
 
@@ -141,9 +207,6 @@ async def handle_settings_callback(callback: CallbackQuery) -> None:
     )
     await callback.answer("Sozlama saqlandi! ✅")
 
-
-# ================= ASOSIY TAQDIMOT YARATISH JARAYONI =================
-
 @dp.message(F.text)
 async def handle_topic_request(message: Message) -> None:
     topic = message.text.strip()
@@ -160,7 +223,6 @@ async def handle_topic_request(message: Message) -> None:
     )
 
     try:
-        # 1-QADAM: Internetdan ma'lumot qidirish
         web_facts = await search_web_facts(topic, language=settings["language"])
 
         await status_msg.edit_text(
@@ -168,7 +230,6 @@ async def handle_topic_request(message: Message) -> None:
             parse_mode="Markdown"
         )
 
-        # 2-QADAM: Gemini AI orqali kontent yaratish va o'xshashlikni tekshirish
         content_data, style_used = await generate_presentation_content(
             topic=topic,
             web_facts=web_facts,
@@ -177,13 +238,11 @@ async def handle_topic_request(message: Message) -> None:
             is_retry=False
         )
 
-        # Matnni tekshirish uchun birlashtiramiz
         full_text_dump = " ".join(
             s["title"] + " " + " ".join(s["bullet_points"])
             for s in content_data.get("slides", [])
         )
 
-        # Agar oldingi taqdimotga juda o'xshash bo'lsa — boshqa yondashuv bilan qayta yaratamiz
         if await is_too_similar(user_id, topic, full_text_dump):
             await status_msg.edit_text(
                 "🔄 Avvalgi taqdimotlarga o'xshashlik aniqlandi. Yangicha yondashuv bilan qayta tuzilmoqda..."
@@ -200,7 +259,6 @@ async def handle_topic_request(message: Message) -> None:
                 for s in content_data.get("slides", [])
             )
 
-        # 3-QADAM: Har bir slayd uchun parallel ravishda rasm yuklash/yaratish
         img_mode_label = "AI rasmlar chizilmoqda" if settings["image_source"] == "ai" else "Mavzuga mos rasmlar yuklanmoqda"
         await status_msg.edit_text(f"🖼 {img_mode_label} (bu bir necha soniya olishi mumkin)...")
 
@@ -216,14 +274,11 @@ async def handle_topic_request(message: Message) -> None:
         ]
         slide_images = await asyncio.gather(*image_tasks)
 
-        # 4-QADAM: PowerPoint (.pptx) faylini yig'ish
         await status_msg.edit_text("🎨 Taqdimot dizayni va sahifalar shakllantirilmoqda...")
         pptx_stream = await asyncio.to_thread(build_pptx_file, content_data, list(slide_images))
 
-        # Bazaga saqlaymiz (kelajakda takrorlanmasligi uchun)
         await save_presentation(user_id, topic, full_text_dump, style_used)
 
-        # Fayl nomini xavfsiz holatga keltiramiz
         safe_filename = re.sub(r'[\\/*?:"<>|]', "", topic)[:45].strip() or "taqdimot"
         with open(pptx_stream, "rb") as f:
             document = BufferedInputFile(f.read(), filename=f"{safe_filename}.pptx")
@@ -256,12 +311,8 @@ async def handle_topic_request(message: Message) -> None:
             parse_mode="Markdown"
         )
 
-
-# ================= RENDER UCHUN WEB SERVER (KEEP-ALIVE) =================
-
 async def handle_ping(request: web.Request) -> web.Response:
     return web.Response(text="AI Presentation Bot 24/7 ishlayapti!")
-
 
 async def start_web_server() -> None:
     app = web.Application()
@@ -273,14 +324,12 @@ async def start_web_server() -> None:
     await site.start()
     logging.info(f"Web server {port}-portda ishga tushdi.")
 
-
 async def main() -> None:
     await init_db()
     await start_web_server()
     logging.info("Ma'lumotlar bazasi tayyor. Bot ishga tushmoqda...")
     await bot.delete_webhook(drop_pending_updates=True)
     await dp.start_polling(bot)
-
 
 if __name__ == "__main__":
     asyncio.run(main())
