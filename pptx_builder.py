@@ -1,4 +1,5 @@
 import os
+import io
 import uuid
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -57,9 +58,24 @@ def _add_accent_bar(slide, left, top, width, height, color: RGBColor):
     return shape
 
 
+def _insert_picture(slide, img_source, left, top, width):
+    if not img_source:
+        return
+    try:
+        if isinstance(img_source, (bytes, bytearray)):
+            slide.shapes.add_picture(io.BytesIO(img_source), left, top, width=width)
+        elif hasattr(img_source, "read"):
+            img_source.seek(0)
+            slide.shapes.add_picture(img_source, left, top, width=width)
+        elif isinstance(img_source, str) and os.path.exists(img_source):
+            slide.shapes.add_picture(img_source, left, top, width=width)
+    except Exception:
+        pass
+
+
 def build_pptx_file(
-    slides_data: list[dict],
-    topic: str = "Taqdimot",
+    content_data,
+    slide_images=None,
     theme_name: str = "modern_dark",
     author: str = "",
     output_dir: str = "generated_pptx",
@@ -70,12 +86,26 @@ def build_pptx_file(
     theme = THEMES.get(theme_key, THEMES["modern_dark"])
     author_name = kwargs.get("author_name", author)
 
+    if not isinstance(slide_images, list):
+        slide_images = []
+
+    # content_data dict bo'lsa (main_title, subtitle, slides), uni to'g'ri ajratib olamiz
+    if isinstance(content_data, dict):
+        main_title = str(content_data.get("main_title") or content_data.get("title") or "Taqdimot").strip()
+        main_subtitle = str(content_data.get("subtitle", "")).strip()
+        raw_slides = content_data.get("slides") or []
+        slides_list = [{"title": main_title, "subtitle": main_subtitle, "bullet_points": []}] + list(raw_slides)
+    elif isinstance(content_data, list):
+        slides_list = content_data
+    else:
+        slides_list = [{"title": str(content_data), "bullet_points": []}]
+
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     blank_layout = prs.slide_layouts[6]
 
-    for idx, item in enumerate(slides_data):
+    for idx, item in enumerate(slides_list):
         if isinstance(item, str):
             item = {"title": item, "bullet_points": [item]}
         elif not isinstance(item, dict):
@@ -84,19 +114,27 @@ def build_pptx_file(
         slide = prs.slides.add_slide(blank_layout)
         _set_bg(slide, theme["bg"])
 
-        title_text = str(item.get("title", topic)).strip()
+        title_text = str(item.get("title") or item.get("heading") or f"{idx + 1}-slayd").strip()
         subtitle_text = str(item.get("subtitle", "")).strip()
         bullets = (
             item.get("bullet_points")
             or item.get("bullets")
             or item.get("points")
             or item.get("content")
+            or item.get("text")
             or []
         )
         if isinstance(bullets, str):
             bullets = [line.strip("-• ") for line in bullets.splitlines() if line.strip()]
-        image_path = item.get("image_path")
-        has_image = bool(image_path and os.path.exists(image_path))
+
+        # Rasmni item ichidan yoki slide_images ro'yxatidan olamiz
+        img_source = item.get("image_path") or item.get("image")
+        if not img_source and idx > 0 and (idx - 1) < len(slide_images):
+            img_source = slide_images[idx - 1]
+        elif not img_source and idx == 0 and len(slide_images) > len(slides_list) - 1:
+            img_source = slide_images[0]
+
+        has_image = bool(img_source)
 
         # 1-slayd: Muqova
         if idx == 0:
@@ -129,10 +167,7 @@ def build_pptx_file(
                 p_auth.font.color.rgb = theme["accent"]
 
             if has_image:
-                try:
-                    slide.shapes.add_picture(image_path, Inches(8.7), Inches(1.4), width=Inches(3.9))
-                except Exception:
-                    pass
+                _insert_picture(slide, img_source, Inches(8.7), Inches(1.4), Inches(3.9))
             continue
 
         # Qolgan slaydlar
@@ -180,18 +215,19 @@ def build_pptx_file(
             p.space_after = Pt(14)
 
         if has_image:
-            try:
-                slide.shapes.add_picture(image_path, Inches(8.35), Inches(1.5), width=Inches(4.25))
-            except Exception:
-                pass
+            _insert_picture(slide, img_source, Inches(8.35), Inches(1.5), Inches(4.25))
 
         num_box = slide.shapes.add_textbox(Inches(11.8), Inches(6.95), Inches(0.9), Inches(0.35))
         ntf = num_box.text_frame
         np = ntf.paragraphs[0]
         np.alignment = PP_ALIGN.RIGHT
-        np.text = f"{idx + 1} / {len(slides_data)}"
+        np.text = f"{idx + 1} / {len(slides_list)}"
         np.font.size = Pt(12)
         np.font.color.rgb = theme["muted"]
+
+    file_path = os.path.join(output_dir, f"presentation_{uuid.uuid4().hex[:8]}.pptx")
+    prs.save(file_path)
+    return file_path
 
     file_path = os.path.join(output_dir, f"presentation_{uuid.uuid4().hex[:8]}.pptx")
     prs.save(file_path)
