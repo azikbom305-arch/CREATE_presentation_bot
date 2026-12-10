@@ -233,7 +233,8 @@ async def handle_topic_request(message: Message) -> None:
 
         # Fayl nomini xavfsiz holatga keltiramiz
         safe_filename = re.sub(r'[\\/*?:"<>|]', "", topic)[:45].strip() or "taqdimot"
-        document = BufferedInputFile(pptx_stream.read(), filename=f"{safe_filename}.pptx")
+       with open(pptx_stream, "rb") as f:
+        document = BufferedInputFile(f.read(), filename=f"{safe_filename}.pptx")
 
         await message.answer_document(
             document=document,
