@@ -76,12 +76,23 @@ def build_pptx_file(
     blank_layout = prs.slide_layouts[6]
 
     for idx, item in enumerate(slides_data):
+        if isinstance(item, str):
+            item = {"title": item, "bullet_points": [item]}
+        elif not isinstance(item, dict):
+            continue
+
         slide = prs.slides.add_slide(blank_layout)
         _set_bg(slide, theme["bg"])
 
         title_text = str(item.get("title", topic)).strip()
         subtitle_text = str(item.get("subtitle", "")).strip()
-        bullets = item.get("bullets") or item.get("points") or item.get("content") or []
+        bullets = (
+            item.get("bullet_points")
+            or item.get("bullets")
+            or item.get("points")
+            or item.get("content")
+            or []
+        )
         if isinstance(bullets, str):
             bullets = [line.strip("-• ") for line in bullets.splitlines() if line.strip()]
         image_path = item.get("image_path")
