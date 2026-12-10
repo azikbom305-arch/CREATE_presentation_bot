@@ -1,4 +1,5 @@
 import json
+import time
 import random
 import asyncio
 from google import genai
@@ -8,6 +9,13 @@ from config import GEMINI_API_KEY
 
 # Gemini mijozini yaratamiz
 client = genai.Client(api_key=GEMINI_API_KEY)
+
+# Asosiy va zaxira modellar ketma-ketligi
+MODELS_FALLBACK = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-flash",
+]
 
 
 # Har bir slaydning qat'iy JSON tuzilmasi
@@ -38,7 +46,7 @@ def _generate_sync(
     style: str,
     avoid_repetition_note: str = ""
 ) -> dict:
-    """Gemini 3.5 Flash-Lite API ga sinxron so'rov yuborib, JSON ko'rinishida taqdimot tuzilmasini oladi."""
+    """Gemini API ga sinxron so'rov yuboradi; 503/429 xatolarida qayta urinadi va zaxira modelga o'tadi."""
     facts_text = ""
     for idx, item in enumerate(web_facts, 1):
         facts_text += f"{idx}. Manba: {item['source']} ({item['link']})\n   Ma'lumot: {item['snippet']}\n\n"
@@ -61,23 +69,38 @@ def _generate_sync(
     {facts_text}
 
     QAT'IY QOIDALAR:
-    1. Har bir slaydda 3-4 ta qisqa, tushunarli va mazmunli punkt (bullet point) bo'lsin. Matn slaydga sig'ishi uchun har bir punkt 15-22 so'zdan oshmasin.
-    2. Har bir slayd uchun `image_query` maydonini FAQAT INGLIZ TILIDA yoz (masalan: "solar panels on modern house roof", "artificial intelligence neural network").
-    3. Har bir slaydning `source` maydoniga yuqoridagi internet manbalaridan mos keladigan sayt nomi va qisqa havolasini yoz (masalan: "kun.uz - https://kun.uz/...").
-    4. Oxirgi slayd xulosa va asosiy natijalarga bag'ishlansin.
+1. Har bir slaydda 3-4 ta qisqa, tushunarli va mazmunli punkt (bullet point) bo'lsin. Matn slaydga sig'ishi uchun har bir punkt 15-22 so'zdan oshmasin.
+2. Har bir slayd uchun `image_query` maydonini FAQAT INGLIZ TILIDA yoz (masalan: "solar panels on modern house roof", "artificial intelligence neural network").
+3. Har bir slaydning `source` maydoniga yuqoridagi internet manbalaridan mos keladigan sayt nomi va qisqa havolasini yoz (masalan: "kun.uz - https://kun.uz/...").
+4. Oxirgi slayd xulosa va asosiy natijalarga bag'ishlansin.
     """
 
-    response = client.models.generate_content(
-        model="gemini-3.5-flash-lite",
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            response_mime_type="application/json",
-            response_schema=PresentationSchema,
-            temperature=0.85,
-        ),
-    )
+    last_error = None
 
-    return json.loads(response.text)
+    for model_name in MODELS_FALLBACK:
+        for attempt in range(2):  # Har bir modelda 2 martadan urinib ko'radi
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=PresentationSchema,
+                        temperature=0.85,
+                    ),
+                )
+                return json.loads(response.text)
+            except Exception as e:
+                last_error = e
+                err_str = str(e)
+                # Server band (503) yoki limit (429) bo'lsa, 2 soniya kutib qayta urinadi
+                if "503" in err_str or "UNAVAILABLE" in err_str or "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
+                    time.sleep(2)
+                    continue
+                # Boshqa turdagi xato bo'lsa, keyingi zaxira modelga o'tadi
+                break
+
+    raise RuntimeError(f"Barcha modellar band bo'ldi. Tafsilot: {last_error}")
 
 
 async def generate_presentation_content(
