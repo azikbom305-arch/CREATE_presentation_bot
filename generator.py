@@ -102,6 +102,7 @@ def _generate_sync(
 2. Har bir slayd uchun `image_query` maydonini FAQAT INGLIZ TILIDA yoz (masalan: "solar panels on modern house roof", "artificial intelligence neural network").
 3. Har bir slaydning `source` maydoniga yuqoridagi internet manbalaridan mos keladigan sayt nomi va qisqa havolasini yoz (masalan: "kun.uz - [https://kun.uz/](https://kun.uz/)...").
 4. Oxirgi slayd xulosa va asosiy natijalarga bag'ishlansin.
+5. Imlo va grammatika qat'iy tekshirilsin: so'zlar orasida ortiqcha harf, tushib qolgan harf yoki noto'g'ri qo'shimchalar mutlaqo bo'lmasin.
     """
 
     last_error = None
