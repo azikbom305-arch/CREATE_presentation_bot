@@ -44,10 +44,12 @@ def _parse_response_to_dict(response) -> dict:
 
         raw = (response.text or "").strip()
         if raw.startswith("```"):
+           
+        if raw.startswith("```"):
+            raw = raw.strip("`")
+            if raw.startswith("json"):
+                 raw = raw[4:].strip()
 
-        raw = raw.strip("`")
-        if raw.startswith("json"):
-            raw = raw[4:].strip()
 
     data = json.loads(raw)
     if isinstance(data, str):
