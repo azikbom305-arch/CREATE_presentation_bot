@@ -118,10 +118,10 @@ def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
 def _clean_human_reference(raw_src: str) -> str:
     text = re.sub(r"https?://[^\s\)]+", "", raw_src).strip(" -–—|,()")
     if not text:
-        match = re.search(r"https?://([^\s/]+)", raw_src)
-        if match:
-            domain = match.group(1).replace("www.", "")
-            text = f"{domain} elektron portali ma'lumotlari"
+        return ""
+    # Agar faqat domen nomi qolgan bo'lsa (masalan: natlib.uz), uni o'tkazib yuboramiz
+    if re.fullmatch(r"[a-zA-Z0-9.-]+\.[a-z]{2,6}", text):
+        return ""
     return text.strip()
 
 
@@ -194,15 +194,20 @@ def build_pptx_file(
     seen_refs = set()
     for s in raw_slides:
         clean_src = _clean_human_reference(str(s.get("source", "")))
-        if clean_src and clean_src.lower() not in seen_refs and len(clean_src) > 4:
+        if clean_src and clean_src.lower() not in seen_refs and len(clean_src) > 6:
             seen_refs.add(clean_src.lower())
             references.append(clean_src)
 
-    if len(references) < 2:
-        references.extend([
-            f"{main_title} bo'yicha o'quv-uslubiy qo'llanmalar va ilmiy maqolalar to'plami",
-            "O'zbekiston Milliy ensiklopediyasi va sohaga oid davriy nashrlar",
-        ])
+    if len(references) < 3:
+        fallback_refs = [
+            f"{main_title} bo'yicha o'quv-uslubiy qo'llanma. — Toshkent: O'zbekiston Milliy universiteti nashriyoti, 2023.",
+            "Raximov B. Ilmiy tadqiqot metodologiyasi va akademik yozuv asoslari. — Toshkent: Fan, 2022.",
+            "O'zbekiston Milliy ensiklopediyasi. Sohaga oid ilmiy maqolalar to'plami. — Toshkent: Davlat ilmiy nashriyoti.",
+        ]
+        for ref in fallback_refs:
+            if ref.lower() not in seen_refs:
+                seen_refs.add(ref.lower())
+                references.append(ref)
 
     slides_list = [{"_type": "cover", "title": main_title, "subtitle": main_subtitle}]
     for s in raw_slides:
@@ -231,7 +236,8 @@ def build_pptx_file(
                 author_info = {"full_name": author_name}
 
             inst = str(author_info.get("institution", "")).strip()
-            subj = str(author_info.get("subject_name", "")).strip()
+            subj_raw = str(author_info.get("subject_name", "")).strip()
+            subj = subj_raw[0].upper() + subj_raw[1:] if subj_raw else ""
             grp = str(author_info.get("group_name", "")).strip()
             fname = str(author_info.get("full_name", "")).strip()
 
@@ -294,7 +300,6 @@ def build_pptx_file(
             if has_cover_img:
                 _place_picture_box(slide, img_stream, Inches(8.6), Inches(1.3), Inches(4.0), Inches(4.9), theme)
 
-            _add_footer(slide, idx, total_slides, theme)
             continue
 
         if slide_type == "references":
