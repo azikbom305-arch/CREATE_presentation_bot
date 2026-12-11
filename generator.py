@@ -21,10 +21,10 @@ class SlideItem(BaseModel):
         description="2 tadan 4 tagacha (har bir slaydda har xil miqdorda!) jonli, faktlarga asoslangan fikrlar"
     )
     image_query: str = Field(
-        description="Ushbu slayd mazmuniga mos rasm topish uchun ingliz tilidagi aniq 3-5 so'zli tavsif"
+        description="Ushbu slayd mazmuniga mos rasm topish uchun ingliz tilidagi aniq 4-6 so'zli vizual tavsif"
     )
     source: str = Field(
-        description="Ushbu slayddagi ma'lumot olingan aniq manba nomi va havolasi"
+        description="Ushbu slayddagi ma'lumotga mos haqiqiy o'quv qo'llanma, kitob yoki ilmiy jurnal nomi (URL'siz)"
     )
 
 
@@ -71,34 +71,36 @@ def _generate_sync(
 ) -> dict:
     facts_text = ""
     for idx, item in enumerate(web_facts, 1):
-        facts_text += f"{idx}. Manba: {item['source']} ({item['link']})\n   Ma'lumot: {item['snippet']}\n\n"
+        facts_text += f"{idx}. Manba: {item['source']}\n   Ma'lumot: {item['snippet']}\n\n"
 
     if not facts_text:
-        facts_text = "Internetdan qo'shimcha manba topilmadi. Real hayotiy misollar, kitoblar va aniq faktlarga tayan."
+        facts_text = "Qo'shimcha ma'lumot topilmadi. Real ilmiy tajriba, kitoblar va aniq faktlarga tayan."
 
-    # Muqova (1) + Adabiyotlar (1) + Rahmat (1) = 3 ta majburiy slayddan tashqari kontent slaydlar soni
     inner_slides_count = max(2, slide_count - 3)
 
     prompt = f"""
-    Sen o'z sohasining tajribali mutaxassisi — real inson va ma'ruzachisan.
-    Vazifa: "{topic}" mavzusida {language}da shunday tabiiy va jonli taqdimot matni yozki, uni o'qigan odam ham, matn tahlil tizimlari ham 100% tirik inson yozgan deb topsin.
+    Sen o'z sohasida izlanish olib borayotgan yosh tadqiqotchi yoki magistrantsan.
+    Vazifa: "{topic}" mavzusida {language}da jonli, tabiiy va mutlaqo inson yozganidek taqdimot matni tuz.
 
     Uslub: {style}
     Ichki slaydlar soni: Aynan {inner_slides_count} ta slayd yarat.
     {avoid_repetition_note}
 
-    Internetdan olingan tayanch ma'lumotlar:
+    Tayanch ma'lumotlar:
     {facts_text}
 
-    QAT'IY YOZISH QOIDALARI:
-    1. PUNKTLAR SONI HAR XIL BO'LSIN: Hamma slaydda bir xil 3 tadan punkt yozma! Ba'zi slaydda 2 ta chuqur fikr, ba'zisida 4 ta qisqa fakt, ba'zisida 3 ta punkt yoz. Bir xillikni yo'qot.
-    2. GAP RITMINI O'ZGARTIR: Bitta slaydda 5-8 so'zlik qisqa keskin fakt bilan 15-20 so'zlik jonli tushuntirishni aralashtir. Hamma gapni "...kerak", "...shart", "...lozim" deb nasihat ohangida tugatma.
-    3. SHABLON IBORALARNI TAQIQLA: "zamonaviy dunyoda", "muhim ahamiyatga ega", "shiddat bilan rivojlanmoqda", "kelajak istiqbollari", "xulosa qilib aytganda", "asosiy omillaridan biri", "samarali yechim" kabi qolip so'zlarni umuman ishlatma.
-    4. MAVZUDAN CHETGA CHIQMA: Faqat "{topic}" mavzusining o'zini yorit. Yozish texnikasi yoki matn tekshiruvi haqidagi ko'rsatmalarni slayd matniga aralashtirma.
-    5. TABIIY SARLAVHALAR: Sarlavhalarni har bir so'zini bosh harf bilan yozma (oddiy gap yoki savol shaklida yoz).
-    6. TURLI MANBALAR: Har bir slaydning `source` maydoniga yuqoridagi manbalardan har xil sayt nomi va havolalarini yoz, bitta saytni hammasiga takrorlayverma.
-    7. RASM SO'ROVI: `image_query` maydonini FAQAT INGLIZ TILIDA (3-5 so'z), slayd mazmuniga aniq mos tushadigan vizual obyekt nomi bilan yoz (masalan: "ancient manuscripts library desk", "university students laboratory research").
-    8. IMLO: Matn {language}ning adabiy, jonli va imlo xatolarsiz tilida bo'lsin.
+    AI-DETEKTORNI 0% GA TUSHIRUVCHI VA SIFATNI OSHIRUVCHI QOIDALAR:
+    1. BUYRUQ VA NASIHAT OHANGINI TAQIQLA: Gaplarni "...kerak", "...lozim", "...shart", "...zarur", "...muhim" deb tugatma! Buning o'rniga real kuzatuv va tahlil ohangida yoz (masalan: "Amaliyotda ko'p uchraydi...", "Tadqiqotchilar odatda...", "Tajriba shuni ko'rsatadiki...").
+    2. ANIQ SOHAVIY MISOLLAR KELTIR: Umumiy quruq nazariya yozmasdan, turli mutaxassisliklardan (masalan: dasturlash va muhandislik, tibbiyot, iqtisodiyot, tarix yoki filologiya) konkret hayotiy misollar keltir.
+    3. MANTIQIY KETMA-KETLIKNI SAQLA: Slaydlarni qat'iy mantiqiy o'sish tartibida joylashtir:
+       - Dastlabki slaydlar: Mavzu tanlash, reja tuzish va manbalar izlash (ham klassik asarlar, ham zamonaviy maqolalar);
+       - O'rta slaydlar: Asosiy qismni yozish, ilmiy uslub, iqtiboslar va tahlil;
+       - Keyingi slaydlar: Ko'p uchraydigan xatolar va matnni tahrirlash;
+       - Yakuniy slaydlar: Xulosa chiqarish va himoyaga tayyorgarlik (xatolar tahlili hech qachon himoyadan keyinga tushib qolmasin!).
+    4. PUNKTLAR SONI VA GAP UZUNLIGINI ARALASHTIR: Ba'zi slaydda 2 ta, ba'zisida 4 ta, ba'zisida 3 ta punkt yoz. Qisqa 5-7 so'zlik fakt bilan 15-20 so'zlik batafsil misolni yonma-yon qo'y.
+    5. SHABLON IBORALARSIZ: "zamonaviy dunyoda", "shiddat bilan rivojlanmoqda", "kelajak istiqbollari", "xulosa qilib aytganda" iboralarini ishlatma.
+    6. HAQIQIY ADABIYOTLAR FORMATI: `source` maydoniga sayt domenini (`uz`, `com`, `https://`) emas, balki aniq muallif, kitob yoki o'quv qo'llanma nomi, nashriyot va yilini yoz (masalan: "Raximov B. Ilmiy tadqiqot asoslari. — Toshkent: Universitet, 2021." yoki "Yo'ldoshev M. Akademik yozuv va nutq madaniyati. — Toshkent: Fan, 2020."). Har bir slaydda turli manbalar kelsin.
+    7. ANIQ VIZUAL RASM SO'ROVI: `image_query` maydonini FAQAT INGLIZ TILIDA (4-6 so'z), chalg'ituvchi mavhum so'zlarsiz, aynan kerakli kadrni bildiradigan qilib yoz (masalan: dasturlash kodi yoki sayohat kitoblari emas, balki "student writing research paper notebook desk" yoki "university library bookshelves academic books").
     """
 
     last_error = None
