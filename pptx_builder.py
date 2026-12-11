@@ -71,7 +71,6 @@ def _add_rect(slide, shape_type, left, top, width, height, fill_color: RGBColor,
 
 
 def _extract_image_stream(img_obj):
-    """dict, BytesIO, bytes yoki str ko'rinishidagi rasmni ochiq stream ko'rinishiga keltiradi."""
     if not img_obj:
         return None, ""
     source_caption = ""
@@ -99,15 +98,12 @@ def _extract_image_stream(img_obj):
 
 
 def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
-    """Rasmni ramka bilan chiroyli va proporsional joylashtiradi."""
     if not stream:
         return False
     try:
-        # Orqa fon ramkasi
         _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, left, top, box_w, box_h, theme["card"], theme["accent"])
         pad = Inches(0.12)
         pic = slide.shapes.add_picture(stream, left + pad, top + pad, width=box_w - pad * 2)
-        # Agar rasm balandligi ramkadan oshib ketsa, balandlik bo'yicha moslaymiz
         max_h = box_h - pad * 2
         if pic.height > max_h:
             ratio = max_h / pic.height
@@ -122,7 +118,6 @@ def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
 
 
 def _add_footer(slide, idx: int, total: int, text_source: str, img_source: str, theme):
-    """Slayd ostiga manba va sahifa raqamini yozadi."""
     parts = []
     if text_source:
         parts.append(f"Manba: {text_source[:65]}")
@@ -148,6 +143,29 @@ def _add_footer(slide, idx: int, total: int, text_source: str, img_source: str, 
     np.font.color.rgb = theme["accent"]
 
 
+def _detect_language_texts(main_title: str, raw_slides: list) -> dict:
+    sample = (main_title + " " + " ".join(str(s.get("title", "")) for s in raw_slides if isinstance(s, dict))).lower()
+    cyrillic_count = sum(1 for ch in sample if "\u0400" <= ch <= "\u04ff")
+    if cyrillic_count > 10:
+        return {
+            "refs_title": "Использованная литература и источники",
+            "thanks_title": "Спасибо за внимание!",
+            "thanks_sub": "Буду рад ответить на ваши вопросы.",
+        }
+    uz_markers = ["o'", "g'", "va ", "uchun", "bilan", "qanday", "asosiy", "rivojlanish", "tizim", "haqida", "ilmiy"]
+    if any(m in sample for m in uz_markers):
+        return {
+            "refs_title": "Foydalanilgan adabiyotlar va manbalar",
+            "thanks_title": "E'tiboringiz uchun rahmat!",
+            "thanks_sub": "Savol va takliflaringiz bo'lsa, marhamat.",
+        }
+    return {
+        "refs_title": "References and Sources",
+        "thanks_title": "Thank you for your attention!",
+        "thanks_sub": "Questions and feedback are welcome.",
+    }
+
+
 def build_pptx_file(
     content_data,
     slide_images=None,
@@ -167,12 +185,48 @@ def build_pptx_file(
     if isinstance(content_data, dict):
         main_title = str(content_data.get("main_title") or content_data.get("title") or "Taqdimot").strip()
         main_subtitle = str(content_data.get("subtitle", "")).strip()
-        raw_slides = content_data.get("slides") or []
-        slides_list = [{"title": main_title, "subtitle": main_subtitle, "bullet_points": []}] + list(raw_slides)
+        raw_slides = [s for s in (content_data.get("slides") or []) if isinstance(s, dict)]
     elif isinstance(content_data, list):
-        slides_list = content_data
+        main_title = "Taqdimot"
+        main_subtitle = ""
+        raw_slides = [s for s in content_data if isinstance(s, dict)]
     else:
-        slides_list = [{"title": str(content_data), "bullet_points": []}]
+        main_title = str(content_data)
+        main_subtitle = ""
+        raw_slides = []
+
+    lang_labels = _detect_language_texts(main_title, raw_slides)
+
+    references = []
+    seen_refs = set()
+    for s in raw_slides:
+        src = str(s.get("source", "")).strip()
+        if src and src.lower() not in seen_refs and len(src) > 3:
+            seen_refs.add(src.lower())
+            references.append(src)
+
+    for img_obj in slide_images:
+        if isinstance(img_obj, dict):
+            img_src = str(img_obj.get("source_text", "")).strip()
+            img_url = str(img_obj.get("source_url", "")).strip()
+            entry = f"{img_src} — {img_url}" if (img_src and img_url and img_url != "AI Generated") else img_src
+            if entry and entry.lower() not in seen_refs:
+                seen_refs.add(entry.lower())
+                references.append(entry)
+
+    if not references:
+        references = [
+            f"{main_title} — ilmiy-ommabop va ochiq internet ma'lumotlar bazalari",
+            "Ochiq litsenziyali raqamli kutubxonalar va tahliliy maqolalar",
+        ]
+
+    slides_list = [{"_type": "cover", "title": main_title, "subtitle": main_subtitle}]
+    for s in raw_slides:
+        item = dict(s)
+        item["_type"] = "content"
+        slides_list.append(item)
+    slides_list.append({"_type": "references", "title": lang_labels["refs_title"], "refs": references})
+    slides_list.append({"_type": "thanks", "title": lang_labels["thanks_title"], "subtitle": lang_labels["thanks_sub"]})
 
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -181,43 +235,15 @@ def build_pptx_file(
     total_slides = len(slides_list)
 
     for idx, item in enumerate(slides_list):
-        if isinstance(item, str):
-            item = {"title": item, "bullet_points": [item]}
-        elif not isinstance(item, dict):
-            continue
-
         slide = prs.slides.add_slide(blank_layout)
         _set_bg(slide, theme["bg"])
+        slide_type = item.get("_type", "content")
 
-        title_text = str(item.get("title") or item.get("heading") or f"{idx + 1}-slayd").strip()
-        subtitle_text = str(item.get("subtitle", "")).strip()
-        text_source = str(item.get("source", "")).strip()
-        bullets = (
-            item.get("bullet_points")
-            or item.get("bullets")
-            or item.get("points")
-            or item.get("content")
-            or []
-        )
-        if isinstance(bullets, str):
-            bullets = [line.strip("-• ") for line in bullets.splitlines() if line.strip()]
-        if not bullets and subtitle_text and idx > 0:
-            bullets = [subtitle_text]
-
-        # Rasmni olamiz (ichki slaydlar 1-dan boshlanadi, slide_images esa 0-dan)
-        raw_img = item.get("image_path") or item.get("image")
-        if not raw_img and idx > 0 and (idx - 1) < len(slide_images):
-            raw_img = slide_images[idx - 1]
-        elif not raw_img and idx == 0 and len(slide_images) >= total_slides:
-            raw_img = slide_images[0]
-
-        img_stream, img_caption = _extract_image_stream(raw_img)
-
-        # ==================== 1-SLAYD: MUQOVA ====================
-        if idx == 0:
-            # Dekorativ yon chiziq
+        if slide_type == "cover":
             _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.8), Inches(1.3), Inches(0.15), Inches(4.9), theme["accent"])
 
+            raw_img = slide_images[0] if len(slide_images) > len(raw_slides) else None
+            img_stream, img_caption = _extract_image_stream(raw_img)
             has_cover_img = bool(img_stream)
             title_w = Inches(7.1) if has_cover_img else Inches(11.3)
 
@@ -225,15 +251,14 @@ def build_pptx_file(
             tf = tb.text_frame
             tf.word_wrap = True
             p = tf.paragraphs[0]
-            p.text = title_text
+            p.text = item["title"]
             p.font.size = Pt(38)
             p.font.bold = True
             p.font.color.rgb = theme["title"]
 
-            sub = subtitle_text or (bullets[0] if bullets else "")
-            if sub:
+            if item.get("subtitle"):
                 p_sub = tf.add_paragraph()
-                p_sub.text = sub
+                p_sub.text = item["subtitle"]
                 p_sub.space_before = Pt(20)
                 p_sub.font.size = Pt(19)
                 p_sub.font.color.rgb = theme["muted"]
@@ -252,8 +277,99 @@ def build_pptx_file(
             _add_footer(slide, idx, total_slides, "", img_caption, theme)
             continue
 
-        # ==================== ICHKI SLAYDLAR (3 XIL MAKET) ====================
-        # Sarlavha qismi
+        if slide_type == "references":
+            _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.7), Inches(0.52), Inches(0.12), Inches(0.68), theme["accent"])
+            header_box = slide.shapes.add_textbox(Inches(0.95), Inches(0.42), Inches(11.6), Inches(0.88))
+            htf = header_box.text_frame
+            htf.word_wrap = True
+            hp = htf.paragraphs[0]
+            hp.text = item["title"]
+            hp.font.size = Pt(26)
+            hp.font.bold = True
+            hp.font.color.rgb = theme["title"]
+
+            _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.7), Inches(1.48), Inches(11.9), Inches(5.25), theme["card"])
+
+            ref_box = slide.shapes.add_textbox(Inches(1.05), Inches(1.72), Inches(11.2), Inches(4.8))
+            rtf = ref_box.text_frame
+            rtf.word_wrap = True
+            rtf.vertical_anchor = MSO_ANCHOR.TOP
+
+            refs_to_show = item["refs"][:10]
+            for r_idx, ref_text in enumerate(refs_to_show):
+                rp = rtf.paragraphs[0] if r_idx == 0 else rtf.add_paragraph()
+                rp.text = f"{r_idx + 1}.  {ref_text}"
+                rp.font.size = Pt(15) if len(refs_to_show) <= 6 else Pt(13)
+                rp.font.color.rgb = theme["text"]
+                rp.space_after = Pt(10)
+
+            _add_footer(slide, idx, total_slides, "", "", theme)
+            continue
+
+        if slide_type == "thanks":
+            _add_rect(
+                slide,
+                MSO_SHAPE.ROUNDED_RECTANGLE,
+                Inches(1.6),
+                Inches(1.7),
+                Inches(10.13),
+                Inches(4.1),
+                theme["card"],
+                theme["accent"],
+            )
+            _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(5.4), Inches(2.15), Inches(2.53), Inches(0.1), theme["accent"])
+
+            tbox = slide.shapes.add_textbox(Inches(2.0), Inches(2.5), Inches(9.33), Inches(2.8))
+            ttf = tbox.text_frame
+            ttf.word_wrap = True
+
+            tp = ttf.paragraphs[0]
+            tp.alignment = PP_ALIGN.CENTER
+            tp.text = item["title"]
+            tp.font.size = Pt(42)
+            tp.font.bold = True
+            tp.font.color.rgb = theme["title"]
+
+            sp = ttf.add_paragraph()
+            sp.alignment = PP_ALIGN.CENTER
+            sp.text = item["subtitle"]
+            sp.space_before = Pt(18)
+            sp.font.size = Pt(19)
+            sp.font.color.rgb = theme["muted"]
+
+            mp = ttf.add_paragraph()
+            mp.alignment = PP_ALIGN.CENTER
+            mp.text = main_title
+            mp.space_before = Pt(22)
+            mp.font.size = Pt(15)
+            mp.font.bold = True
+            mp.font.color.rgb = theme["accent"]
+
+            _add_footer(slide, idx, total_slides, "", "", theme)
+            continue
+
+        title_text = str(item.get("title") or f"{idx + 1}-slayd").strip()
+        subtitle_text = str(item.get("subtitle", "")).strip()
+        text_source = str(item.get("source", "")).strip()
+        bullets = (
+            item.get("bullet_points")
+            or item.get("bullets")
+            or item.get("points")
+            or item.get("content")
+            or []
+        )
+        if isinstance(bullets, str):
+            bullets = [line.strip("-• ") for line in bullets.splitlines() if line.strip()]
+        if not bullets and subtitle_text:
+            bullets = [subtitle_text]
+
+        content_idx = idx - 1
+        raw_img = item.get("image_path") or item.get("image")
+        if not raw_img and 0 <= content_idx < len(slide_images):
+            raw_img = slide_images[content_idx]
+
+        img_stream, img_caption = _extract_image_stream(raw_img)
+
         _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.7), Inches(0.52), Inches(0.12), Inches(0.68), theme["accent"])
         header_box = slide.shapes.add_textbox(Inches(0.95), Inches(0.42), Inches(11.6), Inches(0.88))
         htf = header_box.text_frame
@@ -264,14 +380,9 @@ def build_pptx_file(
         hp.font.bold = True
         hp.font.color.rgb = theme["title"]
 
-        # Maket turini slayd tartib raqamiga qarab almashtiramiz:
-        # 0 -> O'ngda rasm, chapda matn kartasi
-        # 1 -> Chapda rasm, o'ngda matn kartasi
-        # 2 -> Raqamli alohida bloklar (01, 02, 03...) + o'ngda rasm
-        layout_mode = (idx - 1) % 3
+        layout_mode = content_idx % 3
 
         if layout_mode == 2:
-            # --- MAKET C: Raqamli alohida kartochkalar ---
             area_w = Inches(7.4) if img_stream else Inches(11.9)
             visible_bullets = bullets[:4]
             count = max(1, len(visible_bullets))
@@ -283,7 +394,6 @@ def build_pptx_file(
                 top_pos = Inches(1.48) + b_idx * (item_h + gap)
                 _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.7), top_pos, area_w, item_h, theme["card"])
 
-                # Raqamli nishon (01, 02...)
                 badge = _add_rect(
                     slide,
                     MSO_SHAPE.ROUNDED_RECTANGLE,
@@ -317,9 +427,7 @@ def build_pptx_file(
 
             if img_stream:
                 _place_picture_box(slide, img_stream, Inches(8.35), Inches(1.48), Inches(4.28), Inches(5.25), theme)
-
         else:
-            # --- MAKET A (O'ngda rasm) yoki MAKET B (Chapda rasm) ---
             image_on_left = (layout_mode == 1) and bool(img_stream)
 
             if img_stream:
@@ -335,9 +443,7 @@ def build_pptx_file(
                 card_left = Inches(0.7)
                 card_w = Inches(11.9)
 
-            # Oxirgi slaydda aksent ramka beramiz
-            border = theme["accent"] if idx == total_slides - 1 else None
-            _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, card_left, Inches(1.48), card_w, Inches(5.25), theme["card"], border)
+            _add_rect(slide, MSO_SHAPE.ROUNDED_RECTANGLE, card_left, Inches(1.48), card_w, Inches(5.25), theme["card"])
 
             content_box = slide.shapes.add_textbox(
                 card_left + Inches(0.35),
@@ -351,7 +457,7 @@ def build_pptx_file(
 
             for b_idx, point in enumerate(bullets[:5]):
                 p = ctf.paragraphs[0] if b_idx == 0 else ctf.add_paragraph()
-                p.text = f"▸  {str(point).strip()}"
+                p.text = f"•  {str(point).strip()}"
                 p.font.size = Pt(18) if len(bullets) <= 4 else Pt(16)
                 p.font.color.rgb = theme["text"]
                 p.space_after = Pt(15)
