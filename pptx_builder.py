@@ -1,6 +1,8 @@
 import os
 import io
+import re
 import uuid
+from urllib.parse import urlparse
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
@@ -72,29 +74,26 @@ def _add_rect(slide, shape_type, left, top, width, height, fill_color: RGBColor,
 
 def _extract_image_stream(img_obj):
     if not img_obj:
-        return None, ""
-    source_caption = ""
+        return None
     raw = img_obj
-
     if isinstance(img_obj, dict):
-        source_caption = str(img_obj.get("source_text", "")).strip()
         raw = img_obj.get("image_bytes") or img_obj.get("image_path") or img_obj.get("image")
 
     if not raw:
-        return None, source_caption
+        return None
 
     if isinstance(raw, (bytes, bytearray)):
-        return io.BytesIO(raw), source_caption
+        return io.BytesIO(raw)
     if hasattr(raw, "read"):
         try:
             raw.seek(0)
-            return io.BytesIO(raw.read()), source_caption
+            return io.BytesIO(raw.read())
         except Exception:
-            return None, source_caption
+            return None
     if isinstance(raw, str) and os.path.exists(raw):
-        return raw, source_caption
+        return raw
 
-    return None, source_caption
+    return None
 
 
 def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
@@ -117,30 +116,27 @@ def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
         return False
 
 
-def _add_footer(slide, idx: int, total: int, text_source: str, img_source: str, theme):
-    parts = []
-    if text_source:
-        parts.append(f"Manba: {text_source[:65]}")
-    if img_source:
-        parts.append(img_source[:55])
-    footer_str = "  |  ".join(parts)
+def _clean_human_reference(raw_src: str) -> str:
+    """URL va API izlarini olib tashlab, odam yozgandek toza manba nomiga keltiradi."""
+    text = re.sub(r"https?://[^\s\)]+", "", raw_src).strip(" -–—|,()")
+    if not text:
+        match = re.search(r"https?://([^\s/]+)", raw_src)
+        if match:
+            domain = match.group(1).replace("www.", "")
+            text = f"{domain} elektron portali ma'lumotlari"
+    return text.strip()
 
-    if footer_str:
-        fbox = slide.shapes.add_textbox(Inches(0.7), Inches(6.95), Inches(10.8), Inches(0.35))
-        ftf = fbox.text_frame
-        fp = ftf.paragraphs[0]
-        fp.text = footer_str
-        fp.font.size = Pt(10)
-        fp.font.color.rgb = theme["muted"]
 
-    num_box = slide.shapes.add_textbox(Inches(11.7), Inches(6.95), Inches(0.95), Inches(0.35))
+def _add_footer(slide, idx: int, total: int, theme):
+    """Slayd ostiga faqat odam qo'yganidek toza sahifa raqamini yozadi (URL va API yozuvlarisiz)."""
+    num_box = slide.shapes.add_textbox(Inches(11.5), Inches(6.95), Inches(1.15), Inches(0.35))
     ntf = num_box.text_frame
     np = ntf.paragraphs[0]
     np.alignment = PP_ALIGN.RIGHT
     np.text = f"{idx + 1} / {total}"
     np.font.size = Pt(11)
     np.font.bold = True
-    np.font.color.rgb = theme["accent"]
+    np.font.color.rgb = theme["muted"]
 
 
 def _detect_language_texts(main_title: str, raw_slides: list) -> dict:
@@ -197,28 +193,20 @@ def build_pptx_file(
 
     lang_labels = _detect_language_texts(main_title, raw_slides)
 
+    # Faqat toza, inson yozgandek manbalar ro'yxatini yig'amiz (Unsplash/Pexels API yozuvlarisiz!)
     references = []
     seen_refs = set()
     for s in raw_slides:
-        src = str(s.get("source", "")).strip()
-        if src and src.lower() not in seen_refs and len(src) > 3:
-            seen_refs.add(src.lower())
-            references.append(src)
+        clean_src = _clean_human_reference(str(s.get("source", "")))
+        if clean_src and clean_src.lower() not in seen_refs and len(clean_src) > 4:
+            seen_refs.add(clean_src.lower())
+            references.append(clean_src)
 
-    for img_obj in slide_images:
-        if isinstance(img_obj, dict):
-            img_src = str(img_obj.get("source_text", "")).strip()
-            img_url = str(img_obj.get("source_url", "")).strip()
-            entry = f"{img_src} — {img_url}" if (img_src and img_url and img_url != "AI Generated") else img_src
-            if entry and entry.lower() not in seen_refs:
-                seen_refs.add(entry.lower())
-                references.append(entry)
-
-    if not references:
-        references = [
-            f"{main_title} — ilmiy-ommabop va ochiq internet ma'lumotlar bazalari",
-            "Ochiq litsenziyali raqamli kutubxonalar va tahliliy maqolalar",
-        ]
+    if len(references) < 2:
+        references.extend([
+            f"{main_title} bo'yicha o'quv-uslubiy qo'llanmalar va ilmiy maqolalar to'plami",
+            "O'zbekiston Milliy ensiklopediyasi va sohaga oid davriy nashrlar",
+        ])
 
     slides_list = [{"_type": "cover", "title": main_title, "subtitle": main_subtitle}]
     for s in raw_slides:
@@ -243,7 +231,7 @@ def build_pptx_file(
             _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.8), Inches(1.3), Inches(0.15), Inches(4.9), theme["accent"])
 
             raw_img = slide_images[0] if len(slide_images) > len(raw_slides) else None
-            img_stream, img_caption = _extract_image_stream(raw_img)
+            img_stream = _extract_image_stream(raw_img)
             has_cover_img = bool(img_stream)
             title_w = Inches(7.1) if has_cover_img else Inches(11.3)
 
@@ -274,7 +262,7 @@ def build_pptx_file(
             if has_cover_img:
                 _place_picture_box(slide, img_stream, Inches(8.6), Inches(1.5), Inches(4.0), Inches(4.4), theme)
 
-            _add_footer(slide, idx, total_slides, "", img_caption, theme)
+            _add_footer(slide, idx, total_slides, theme)
             continue
 
         if slide_type == "references":
@@ -303,7 +291,7 @@ def build_pptx_file(
                 rp.font.color.rgb = theme["text"]
                 rp.space_after = Pt(10)
 
-            _add_footer(slide, idx, total_slides, "", "", theme)
+            _add_footer(slide, idx, total_slides, theme)
             continue
 
         if slide_type == "thanks":
@@ -345,12 +333,11 @@ def build_pptx_file(
             mp.font.bold = True
             mp.font.color.rgb = theme["accent"]
 
-            _add_footer(slide, idx, total_slides, "", "", theme)
+            _add_footer(slide, idx, total_slides, theme)
             continue
 
         title_text = str(item.get("title") or f"{idx + 1}-slayd").strip()
         subtitle_text = str(item.get("subtitle", "")).strip()
-        text_source = str(item.get("source", "")).strip()
         bullets = (
             item.get("bullet_points")
             or item.get("bullets")
@@ -368,7 +355,7 @@ def build_pptx_file(
         if not raw_img and 0 <= content_idx < len(slide_images):
             raw_img = slide_images[content_idx]
 
-        img_stream, img_caption = _extract_image_stream(raw_img)
+        img_stream = _extract_image_stream(raw_img)
 
         _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.7), Inches(0.52), Inches(0.12), Inches(0.68), theme["accent"])
         header_box = slide.shapes.add_textbox(Inches(0.95), Inches(0.42), Inches(11.6), Inches(0.88))
@@ -462,7 +449,7 @@ def build_pptx_file(
                 p.font.color.rgb = theme["text"]
                 p.space_after = Pt(15)
 
-        _add_footer(slide, idx, total_slides, text_source, img_caption, theme)
+        _add_footer(slide, idx, total_slides, theme)
 
     file_path = os.path.join(output_dir, f"presentation_{uuid.uuid4().hex[:8]}.pptx")
     prs.save(file_path)
