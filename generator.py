@@ -7,39 +7,34 @@ from google.genai import types
 from pydantic import BaseModel, Field
 from config import GEMINI_API_KEY
 
-# Gemini mijozini yaratamiz
 client = genai.Client(api_key=GEMINI_API_KEY)
 
-# Asosiy va zaxira modellar ketma-ketligi
 MODELS_FALLBACK = [
     "gemini-3.5-flash-lite",
     "gemini-3.5-flash",
 ]
 
 
-# Har bir slaydning qat'iy JSON tuzilmasi
 class SlideItem(BaseModel):
-    title: str = Field(description="Slayd sarlavhasi (qisqa, jozibali va mazmunli)")
+    title: str = Field(description="Slayd sarlavhasi (oddiy gap ko'rinishida, har bir so'zni bosh harf bilan yozmasdan)")
     bullet_points: list[str] = Field(
-        description="Slayd uchun 3 tadan 5 tagacha lo'nda, tushunarli va faktlarga asoslangan asosiy fikrlar"
+        description="3 tadan 4 tagacha jonli, faktlarga asoslangan, tabiiy inson tilida yozilgan fikrlar"
     )
     image_query: str = Field(
-        description="Ushbu slayd mazmuniga mos rasm topish yoki chizish uchun ingliz tilidagi aniq 3-6 so'zli tavsif"
+        description="Ushbu slayd mazmuniga mos rasm topish uchun ingliz tilidagi 3-5 so'zli tavsif"
     )
     source: str = Field(
-        description="Ushbu slayddagi ma'lumot olingan manba nomi va havolasi (taqdim etilgan internet manbalaridan)"
+        description="Ushbu slayddagi ma'lumot olingan manba nomi va havolasi"
     )
 
 
 class PresentationSchema(BaseModel):
     main_title: str = Field(description="Taqdimotning asosiy sarlavhasi")
-    subtitle: str = Field(description="Taqdimotning qisqacha kirish yoki izoh sarlavhasi")
+    subtitle: str = Field(description="Taqdimotning qisqacha izohi")
     slides: list[SlideItem] = Field(description="Ichki slaydlar ro'yxati")
 
 
 def _parse_response_to_dict(response) -> dict:
-    """Gemini javobini har qanday holatda ham aniq Python dict ko'rinishiga keltiradi."""
-    # 1. Agar Pydantic orqali tayyor obyekt qaytgan bo'lsa
     if getattr(response, "parsed", None) is not None:
         parsed = response.parsed
         if isinstance(parsed, BaseModel):
@@ -47,18 +42,16 @@ def _parse_response_to_dict(response) -> dict:
         if isinstance(parsed, dict):
             return parsed
 
-    # 2. Matndan JSON ajratib olish
     raw = (response.text or "").strip()
-    if raw.startswith("```"):
+    if raw.startswith("
+```"):
         raw = raw.strip("`")
         if raw.startswith("json"):
             raw = raw[4:].strip()
 
     data = json.loads(raw)
-    # Ba'zan model ikki marta string qilib yuboradi
     if isinstance(data, str):
         data = json.loads(data)
-    # Ba'zan ro'yxat ichida 1 ta obyekt qilib yuboradi
     if isinstance(data, list) and len(data) > 0 and isinstance(data[0], dict):
         data = data[0]
 
@@ -76,33 +69,34 @@ def _generate_sync(
     style: str,
     avoid_repetition_note: str = ""
 ) -> dict:
-    """Gemini API ga sinxron so'rov yuboradi; 503/429 xatolarida qayta urinadi va zaxira modelga o'tadi."""
     facts_text = ""
     for idx, item in enumerate(web_facts, 1):
         facts_text += f"{idx}. Manba: {item['source']} ({item['link']})\n   Ma'lumot: {item['snippet']}\n\n"
 
     if not facts_text:
-        facts_text = "Internetdan qo'shimcha manba topilmadi. Umumiy ilmiy va ishonchli bilimlarga asoslan."
+        facts_text = "Internetdan qo'shimcha manba topilmadi. Real hayotiy misollar va aniq faktlarga tayan."
 
     inner_slides_count = max(3, slide_count - 1)
 
     prompt = f"""
-    Sen tajribali taqdimot dizayneri va tahlilchisan.
-    Mavzu: "{topic}"
-    Taqdimot tili: {language} (Barcha sarlavha va matnlar FAQAT {language}da, ravon va imlo xatolarsiz yozilsin!)
-    Uslub va yondashuv: {style}
-    Ichki slaydlar soni: Aynan {inner_slides_count} ta slayd yarat (muqova slayddan tashqari).
+    Sen o'z sohasining mutaxassisi bo'lgan real inson — ma'ruzachi va tadqiqotchisan. 
+    Sening vazifang "{topic}" mavzusida {language}da shunday taqdimot matni yozishki, uni o'qigan odam ham, eng kuchli AI-detektor (Turnitin, GPTZero) ham 100% tirik inson yozgan deb topsin (AI ehtimoli 0% chiqsin).
+
+    Uslub: {style}
+    Ichki slaydlar soni: Aynan {inner_slides_count} ta slayd (muqovadan tashqari).
     {avoid_repetition_note}
 
-    Internetdan olingan tekshirilgan ma'lumotlar:
+    Internetdan olingan tayanch ma'lumotlar:
     {facts_text}
 
-    QAT'IY QOIDALAR:
-1. Har bir slaydda 3-4 ta qisqa, tushunarli va mazmunli punkt (bullet point) bo'lsin. Matn slaydga sig'ishi uchun har bir punkt 15-22 so'zdan oshmasin.
-2. Har bir slayd uchun `image_query` maydonini FAQAT INGLIZ TILIDA yoz (masalan: "solar panels on modern house roof", "artificial intelligence neural network").
-3. Har bir slaydning `source` maydoniga yuqoridagi internet manbalaridan mos keladigan sayt nomi va qisqa havolasini yoz (masalan: "kun.uz - [https://kun.uz/](https://kun.uz/)...").
-4. Oxirgi slayd xulosa va asosiy natijalarga bag'ishlansin.
-5. Imlo va grammatika qat'iy tekshirilsin: so'zlar orasida ortiqcha harf, tushib qolgan harf yoki noto'g'ri qo'shimchalar mutlaqo bo'lmasin.
+    INSONIY YOZUV (ANTI-AI) QOIDALARI:
+    1. SHABLON SO'ZLARNI MUTLAQO TAQIQLA: Quyidagi sun'iy intellektga xos siyqasi chiqqan iboralarni hech qachon ishlatma: "zamonaviy dunyoda", "muhim ahamiyatga ega", "shiddat bilan rivojlanmoqda", "kelajak istiqbollari", "xulosa qilib aytganda", "asosiy omillaridan biri", "samarali yechim", "innovatsion yondashuv", "keng imkoniyatlar".
+    2. GAP RITMINI O'ZGARTIR (Burstiness): Hamma punktlarni bir xil uzunlikda yozma! Bitta slaydda bitta juda qisqa, keskin fakt (6-9 so'z), keyin batafsilroq tushuntirish (14-20 so'z), keyin real misol yoki raqam kelsin.
+    3. ANIQ RAQAM VA MISOL ISHLAT: Umumiy falsafiy gaplar o'rniga yillar, foizlar, kompaniya/olim nomlari yoki kundalik hayotdagi aniq holatlarni keltir.
+    4. TABIIY SARLAVHALAR: Sarlavhalarni robotga o'xshab har bir so'zini bosh harf bilan yozma (masalan, "Ma'lumotlar Bazasining Rivojlanishi" EMAS, balki oddiy insondek "Ma'lumotlar bazasi qanday o'zgardi?" yoki "Asosiy muammo nimada?" deb yoz).
+    5. IMLO VA USLUB: Matn {language}ning jonli, adabiy va tabiiy tilida bo'lsin, harf xatolari va tarjima g'alizliklari bo'lmasin.
+    6. `image_query` maydonini FAQAT INGLIZ TILIDA (3-5 so'z) yoz.
+    7. `source` maydoniga yuqoridagi manbalardan mos sayt nomi va havolasini yoz.
     """
 
     last_error = None
@@ -116,7 +110,8 @@ def _generate_sync(
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
                         response_schema=PresentationSchema,
-                        temperature=0.85,
+                        temperature=1.0,
+                        top_p=0.95,
                     ),
                 )
                 return _parse_response_to_dict(response)
@@ -138,21 +133,20 @@ async def generate_presentation_content(
     slide_count: int = 8,
     is_retry: bool = False
 ) -> tuple[dict, str]:
-    """Asinxron ravishda taqdimot matnini yaratadi."""
     styles = [
-        "Ilmiy-tahliliy va faktlarga boy uslub (statistik ma'lumotlar va chuqur tahlil)",
-        "Zamonaviy biznes va innovatsion yondashuv (kelajak istiqbollari va amaliy foyda)",
-        "Tarixiy evolyutsiya va qiziqarli kashfiyotlar uslubi (rivojlanish bosqichlari)",
-        "Ta'limiy va tizimli tushuntirish uslubi (oddiydan murakkabga qarab mantiqiy ketma-ketlik)",
-        "Muammo va yechim uslubi (dolzarb masalalar, sabablar va samarali yechimlar)"
+        "Amaliy tajriba va real misollarga asoslangan jonli ma'ruza uslubi",
+        "Tanqidiy tahlil va aniq raqamlarga tayangan tadqiqotchi uslubi",
+        "Tarixiy dalillar va voqealar ketma-ketligiga asoslangan hikoyaviy uslub",
+        "Oddiy va tushunarli tilda muammo-yechim tahlili uslubi",
+        "Ekspert sharhi va kelajak ssenariylari tahlili uslubi"
     ]
     chosen_style = random.choice(styles)
 
     avoid_note = ""
     if is_retry:
         avoid_note = (
-            "DIQQAT: Avvalgi variant juda o'xshash chiqdi! Mutlaqo boshqa tuzilma, "
-            "boshqa sarlavhalar, yangi faktlar va o'zgacha nuqtai nazardan yondash!"
+            "DIQQAT: Avvalgi variant o'xshash chiqdi. Mutlaqo boshqa savollar, "
+            "boshqa raqamlar va o'zgacha jonli yondashuv bilan yoz!"
         )
 
     data = await asyncio.to_thread(
