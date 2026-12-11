@@ -6,7 +6,6 @@ from config import DB_PATH
 async def init_db() -> None:
     """Ma'lumotlar bazasi, taqdimotlar tarixi va foydalanuvchi sozlamalari jadvallarini yaratadi."""
     async with aiosqlite.connect(DB_PATH) as db:
-        # Taqdimotlar tarixi jadvali
         await db.execute("""
             CREATE TABLE IF NOT EXISTS presentations (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -17,60 +16,104 @@ async def init_db() -> None:
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """)
-        # Foydalanuvchi sozlamalari jadvali (Standart: o'zbek tili, 8 slayd, internet rasmlari)
         await db.execute("""
             CREATE TABLE IF NOT EXISTS user_settings (
                 user_id INTEGER PRIMARY KEY,
                 language TEXT DEFAULT 'O''zbek tili',
                 slide_count INTEGER DEFAULT 8,
-                image_source TEXT DEFAULT 'internet'
+                image_source TEXT DEFAULT 'internet',
+                full_name TEXT DEFAULT '',
+                institution TEXT DEFAULT '',
+                group_name TEXT DEFAULT '',
+                subject_name TEXT DEFAULT ''
             )
         """)
+        # Mavjud baza uchun yangi ustunlarni xavfsiz qo'shamiz
+        for col in ("full_name", "institution", "group_name", "subject_name"):
+            try:
+                await db.execute(f"ALTER TABLE user_settings ADD COLUMN {col} TEXT DEFAULT ''")
+            except Exception:
+                pass
         await db.commit()
 
 
 async def get_user_settings(user_id: int) -> dict:
-    """Foydalanuvchining joriy sozlamalarini bazadan oladi (yo'q bo'lsa, standart qiymat beradi)."""
+    """Foydalanuvchining joriy sozlamalari va mualliflik ma'lumotlarini bazadan oladi."""
     async with aiosqlite.connect(DB_PATH) as db:
         cursor = await db.execute(
-            "SELECT language, slide_count, image_source FROM user_settings WHERE user_id = ?",
+            """
+            SELECT language, slide_count, image_source, full_name, institution, group_name, subject_name
+            FROM user_settings WHERE user_id = ?
+            """,
             (user_id,)
         )
         row = await cursor.fetchone()
 
     if row:
         return {
-            "language": row[0],
-            "slide_count": row[1],
-            "image_source": row[2]  # 'internet' yoki 'ai'
+            "language": row[0] or "O'zbek tili",
+            "slide_count": row[1] or 8,
+            "image_source": row[2] or "internet",
+            "full_name": row[3] or "",
+            "institution": row[4] or "",
+            "group_name": row[5] or "",
+            "subject_name": row[6] or "",
         }
     return {
         "language": "O'zbek tili",
         "slide_count": 8,
-        "image_source": "internet"
+        "image_source": "internet",
+        "full_name": "",
+        "institution": "",
+        "group_name": "",
+        "subject_name": "",
     }
 
 
 async def update_user_setting(user_id: int, key: str, value) -> None:
-    """Foydalanuvchining bitta sozlamasini (language, slide_count yoki image_source) yangilaydi."""
-    if key not in {"language", "slide_count", "image_source"}:
+    """Foydalanuvchining istalgan sozlamasi yoki muallif ma'lumotini yangilaydi."""
+    allowed_keys = {
+        "language",
+        "slide_count",
+        "image_source",
+        "full_name",
+        "institution",
+        "group_name",
+        "subject_name",
+    }
+    if key not in allowed_keys:
         raise ValueError("Noto'g'ri sozlama kaliti!")
 
-    # Avval foydalanuvchi jadvalda borligiga ishonch hosil qilamiz
     current = await get_user_settings(user_id)
     current[key] = value
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute(
             """
-            INSERT INTO user_settings (user_id, language, slide_count, image_source)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO user_settings (
+                user_id, language, slide_count, image_source,
+                full_name, institution, group_name, subject_name
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
                 language = excluded.language,
                 slide_count = excluded.slide_count,
-                image_source = excluded.image_source
+                image_source = excluded.image_source,
+                full_name = excluded.full_name,
+                institution = excluded.institution,
+                group_name = excluded.group_name,
+                subject_name = excluded.subject_name
             """,
-            (user_id, current["language"], current["slide_count"], current["image_source"])
+            (
+                user_id,
+                current["language"],
+                current["slide_count"],
+                current["image_source"],
+                current["full_name"],
+                current["institution"],
+                current["group_name"],
+                current["subject_name"],
+            )
         )
         await db.commit()
 
