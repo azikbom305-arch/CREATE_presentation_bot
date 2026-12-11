@@ -16,15 +16,12 @@ MODELS_FALLBACK = [
 
 
 class SlideItem(BaseModel):
-    title: str = Field(description="Slayd sarlavhasi (oddiy gap ko'rinishida, har bir so'zni bosh harf bilan yozmasdan)")
+    title: str = Field(description="Slayd sarlavhasi (birinchi harfi katta harf bilan boshlangan, tabiiy gap ko'rinishida)")
     bullet_points: list[str] = Field(
         description="2 tadan 4 tagacha (har bir slaydda har xil miqdorda!) jonli, faktlarga asoslangan fikrlar"
     )
     image_query: str = Field(
-        description="Ushbu slayd mazmuniga mos rasm topish uchun ingliz tilidagi aniq 4-6 so'zli vizual tavsif"
-    )
-    source: str = Field(
-        description="Ushbu slayddagi ma'lumotga mos haqiqiy o'quv qo'llanma, kitob yoki ilmiy jurnal nomi (URL'siz)"
+        description="Ushbu slayd mazmuniga mos rasm topish uchun ingliz tilidagi 4-6 so'zli aniq foto tavsifi"
     )
 
 
@@ -74,13 +71,13 @@ def _generate_sync(
         facts_text += f"{idx}. Manba: {item['source']}\n   Ma'lumot: {item['snippet']}\n\n"
 
     if not facts_text:
-        facts_text = "Qo'shimcha ma'lumot topilmadi. Real ilmiy tajriba, kitoblar va aniq faktlarga tayan."
+        facts_text = "Qo'shimcha internet ma'lumoti topilmadi. Real hayotiy misollar va ilmiy mantiqqa tayan."
 
     inner_slides_count = max(2, slide_count - 3)
 
     prompt = f"""
-    Sen o'z sohasida izlanish olib borayotgan yosh tadqiqotchi yoki magistrantsan.
-    Vazifa: "{topic}" mavzusida {language}da jonli, tabiiy va mutlaqo inson yozganidek taqdimot matni tuz.
+    Sen o'z sohasida izlanish olib borayotgan talaba yoki yosh mutaxassissan.
+    Vazifa: "{topic}" mavzusida {language}da tabiiy, odam o'z qo'li bilan yozganidek taqdimot matni tuz.
 
     Uslub: {style}
     Ichki slaydlar soni: Aynan {inner_slides_count} ta slayd yarat.
@@ -89,18 +86,16 @@ def _generate_sync(
     Tayanch ma'lumotlar:
     {facts_text}
 
-    AI-DETEKTORNI 0% GA TUSHIRUVCHI VA SIFATNI OSHIRUVCHI QOIDALAR:
-    1. BUYRUQ VA NASIHAT OHANGINI TAQIQLA: Gaplarni "...kerak", "...lozim", "...shart", "...zarur", "...muhim" deb tugatma! Buning o'rniga real kuzatuv va tahlil ohangida yoz (masalan: "Amaliyotda ko'p uchraydi...", "Tadqiqotchilar odatda...", "Tajriba shuni ko'rsatadiki...").
-    2. ANIQ SOHAVIY MISOLLAR KELTIR: Umumiy quruq nazariya yozmasdan, turli mutaxassisliklardan (masalan: dasturlash va muhandislik, tibbiyot, iqtisodiyot, tarix yoki filologiya) konkret hayotiy misollar keltir.
-    3. MANTIQIY KETMA-KETLIKNI SAQLA: Slaydlarni qat'iy mantiqiy o'sish tartibida joylashtir:
-       - Dastlabki slaydlar: Mavzu tanlash, reja tuzish va manbalar izlash (ham klassik asarlar, ham zamonaviy maqolalar);
-       - O'rta slaydlar: Asosiy qismni yozish, ilmiy uslub, iqtiboslar va tahlil;
-       - Keyingi slaydlar: Ko'p uchraydigan xatolar va matnni tahrirlash;
-       - Yakuniy slaydlar: Xulosa chiqarish va himoyaga tayyorgarlik (xatolar tahlili hech qachon himoyadan keyinga tushib qolmasin!).
-    4. PUNKTLAR SONI VA GAP UZUNLIGINI ARALASHTIR: Ba'zi slaydda 2 ta, ba'zisida 4 ta, ba'zisida 3 ta punkt yoz. Qisqa 5-7 so'zlik fakt bilan 15-20 so'zlik batafsil misolni yonma-yon qo'y.
-    5. SHABLON IBORALARSIZ: "zamonaviy dunyoda", "shiddat bilan rivojlanmoqda", "kelajak istiqbollari", "xulosa qilib aytganda" iboralarini ishlatma.
-    6. HAQIQIY ADABIYOTLAR FORMATI: `source` maydoniga sayt domenini (`uz`, `com`, `https://`) emas, balki aniq muallif, kitob yoki o'quv qo'llanma nomi, nashriyot va yilini yoz (masalan: "Raximov B. Ilmiy tadqiqot asoslari. — Toshkent: Universitet, 2021." yoki "Yo'ldoshev M. Akademik yozuv va nutq madaniyati. — Toshkent: Fan, 2020."). Har bir slaydda turli manbalar kelsin.
-    7. ANIQ VIZUAL RASM SO'ROVI: `image_query` maydonini FAQAT INGLIZ TILIDA (4-6 so'z), chalg'ituvchi mavhum so'zlarsiz, aynan kerakli kadrni bildiradigan qilib yoz (masalan: dasturlash kodi yoki sayohat kitoblari emas, balki "student writing research paper notebook desk" yoki "university library bookshelves academic books").
+    QAT'IY SIFAT VA ANTI-AI QOIDALARI:
+    1. HECH QACHON KITOB YOKI MUALLIF TO'QIMA: O'zingdan yo'q kitob nomi, muallif yoki yil o'ylab topma! Faqat haqiqiy, umumiy ma'lum ilmiy qoidalarga tayan.
+    2. ILMIY ANIQLIK VA MANTIQIY TARTIB:
+       - Ilmiy mantiqqa zid gap yozma (masalan, matn ichida ko'rsatilgan har bir manba albatta oxiridagi adabiyotlar ro'yxatida ham bo'lishi shart).
+       - Slaydlarni mantiqiy tartibda tuz: avval mavzu tanlash va manba yig'ish, keyin matn yozish va uslub, so'ngra xatolarni tuzatish va tahrirlash, eng oxirida xulosa va himoyaga tayyorgarlik.
+    3. SHABLON KIRISH SO'ZLARINI TAQIQLA: "Amaliyotda ko'p uchraydiki...", "Tajriba shuni ko'rsatadiki...", "Zamonaviy dunyoda...", "Shiddat bilan rivojlanmoqda..." kabi bir xil kirish qoliplarini va "...kerak", "...lozim", "...shart" kabi bir xil yakuniy fe'llarni takrorlama. Har bir fikrni to'g'ridan-to'g'ri, jonli va sodda tilda boshla.
+    4. ANIQ SOHAVIY MISOLLAR: Umumiy nazariya o'rniga dasturlash, iqtisodiyot, tibbiyot, tarix yoki filologiya kabi aniq yo'nalishlardan real misollar keltir.
+    5. SARLAVHALAR: Har bir slayd sarlavhasi albatta BOSH HARF bilan boshlansin.
+    6. PUNKTLAR SONI VA RITM: Ba'zi slaydda 2 ta, ba'zisida 4 ta, ba'zisida 3 ta punkt yoz. Qisqa 5-7 so'zlik fakt bilan 15-20 so'zlik batafsil misolni aralashtir.
+    7. RASM SO'ROVI (`image_query`): FAQAT INGLIZ TILIDA (4-6 so'z), chalg'ituvchi mavhum so'zlarsiz yoz. Hujjat, chek, tibbiy varaq yoki diniy kitob rasmlari chiqmasligi uchun aniq vizual sahnani tasvirla (masalan: "university student studying library books", "academic research laptop desk notebook", "professor lecture hall presentation").
     """
 
     last_error = None
@@ -114,7 +109,7 @@ def _generate_sync(
                     config=types.GenerateContentConfig(
                         response_mime_type="application/json",
                         response_schema=PresentationSchema,
-                        temperature=1.0,
+                        temperature=0.95,
                         top_p=0.95,
                     ),
                 )
@@ -162,4 +157,11 @@ async def generate_presentation_content(
         chosen_style,
         avoid_note
     )
+    # Haqiqiy veb-qidiruv manbalarini (URL'siz) natijaga biriktiramiz
+    real_sources = []
+    for item in web_facts:
+        src = str(item.get("source", "")).strip()
+        if src and src not in real_sources:
+            real_sources.append(src)
+    data["real_sources"] = real_sources
     return data, chosen_style
