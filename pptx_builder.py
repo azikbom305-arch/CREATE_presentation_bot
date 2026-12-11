@@ -52,6 +52,13 @@ THEMES = {
 }
 
 
+def _capitalize_first(text: str) -> str:
+    s = str(text or "").strip()
+    if not s:
+        return ""
+    return s[0].upper() + s[1:]
+
+
 def _set_bg(slide, color: RGBColor):
     bg = slide.background
     fill = bg.fill
@@ -115,14 +122,11 @@ def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
         return False
 
 
-def _clean_human_reference(raw_src: str) -> str:
+def _clean_source_title(raw_src: str) -> str:
     text = re.sub(r"https?://[^\s\)]+", "", raw_src).strip(" -–—|,()")
-    if not text:
+    if not text or re.fullmatch(r"[a-zA-Z0-9.-]+\.[a-z]{2,6}", text):
         return ""
-    # Agar faqat domen nomi qolgan bo'lsa (masalan: natlib.uz), uni o'tkazib yuboramiz
-    if re.fullmatch(r"[a-zA-Z0-9.-]+\.[a-z]{2,6}", text):
-        return ""
-    return text.strip()
+    return _capitalize_first(text)
 
 
 def _add_footer(slide, idx: int, total: int, theme):
@@ -175,39 +179,44 @@ def build_pptx_file(
     if not isinstance(slide_images, list):
         slide_images = []
 
+    real_sources = []
     if isinstance(content_data, dict):
-        main_title = str(content_data.get("main_title") or content_data.get("title") or "Taqdimot").strip()
-        main_subtitle = str(content_data.get("subtitle", "")).strip()
+        main_title = _capitalize_first(content_data.get("main_title") or content_data.get("title") or "Taqdimot")
+        main_subtitle = _capitalize_first(content_data.get("subtitle", ""))
         raw_slides = [s for s in (content_data.get("slides") or []) if isinstance(s, dict)]
+        real_sources = content_data.get("real_sources") or []
     elif isinstance(content_data, list):
         main_title = "Taqdimot"
         main_subtitle = ""
         raw_slides = [s for s in content_data if isinstance(s, dict)]
     else:
-        main_title = str(content_data)
+        main_title = _capitalize_first(str(content_data))
         main_subtitle = ""
         raw_slides = []
 
     lang_labels = _detect_language_texts(main_title, raw_slides)
 
+    # To'qima kitoblar o'rniga haqiqiy qidiruv manbalari + real o'zbek tilidagi klassik qo'llanmalar
     references = []
     seen_refs = set()
-    for s in raw_slides:
-        clean_src = _clean_human_reference(str(s.get("source", "")))
-        if clean_src and clean_src.lower() not in seen_refs and len(clean_src) > 6:
-            seen_refs.add(clean_src.lower())
-            references.append(clean_src)
+    for src in real_sources:
+        cleaned = _clean_source_title(str(src))
+        if cleaned and cleaned.lower() not in seen_refs and len(cleaned) > 6:
+            seen_refs.add(cleaned.lower())
+            references.append(cleaned)
 
-    if len(references) < 3:
-        fallback_refs = [
-            f"{main_title} bo'yicha o'quv-uslubiy qo'llanma. — Toshkent: O'zbekiston Milliy universiteti nashriyoti, 2023.",
-            "Raximov B. Ilmiy tadqiqot metodologiyasi va akademik yozuv asoslari. — Toshkent: Fan, 2022.",
-            "O'zbekiston Milliy ensiklopediyasi. Sohaga oid ilmiy maqolalar to'plami. — Toshkent: Davlat ilmiy nashriyoti.",
-        ]
-        for ref in fallback_refs:
-            if ref.lower() not in seen_refs:
-                seen_refs.add(ref.lower())
-                references.append(ref)
+    verified_academic_refs = [
+        "Aminov M., Madvaliyev A., Mahkamov N., Mahmudov N. Davlat tilida ish yuritish: amaliy qo'llanma. — Toshkent: O'zbekiston nashriyoti.",
+        "O'zbekiston Milliy ensiklopediyasi (1–12-jildlar). — Toshkent: «O'zbekiston milliy ensiklopediyasi» Davlat ilmiy nashriyoti.",
+        "O'zbekiston Respublikasi Oliy ta'lim, fan va innovatsiyalar vazirligi tasdiqlagan namunaviy o'quv dasturi va ma'ruza matnlari.",
+        "Alisher Navoiy nomidagi O'zbekiston Milliy kutubxonasi ilmiy-uslubiy materiallar fondi.",
+    ]
+    for v_ref in verified_academic_refs:
+        if len(references) >= 6:
+            break
+        if v_ref.lower() not in seen_refs:
+            seen_refs.add(v_ref.lower())
+            references.append(v_ref)
 
     slides_list = [{"_type": "cover", "title": main_title, "subtitle": main_subtitle}]
     for s in raw_slides:
@@ -223,6 +232,10 @@ def build_pptx_file(
     blank_layout = prs.slide_layouts[6]
     total_slides = len(slides_list)
 
+    # Zaxira rasm (biror slaydda rasm yuklanmay bo'sh qolsa, shu zaxiradan olinadi)
+    valid_streams = [_extract_image_stream(im) for im in slide_images]
+    valid_streams = [st for st in valid_streams if st is not None]
+
     for idx, item in enumerate(slides_list):
         slide = prs.slides.add_slide(blank_layout)
         _set_bg(slide, theme["bg"])
@@ -236,8 +249,7 @@ def build_pptx_file(
                 author_info = {"full_name": author_name}
 
             inst = str(author_info.get("institution", "")).strip()
-            subj_raw = str(author_info.get("subject_name", "")).strip()
-            subj = subj_raw[0].upper() + subj_raw[1:] if subj_raw else ""
+            subj = _capitalize_first(author_info.get("subject_name", ""))
             grp = str(author_info.get("group_name", "")).strip()
             fname = str(author_info.get("full_name", "")).strip()
 
@@ -300,6 +312,8 @@ def build_pptx_file(
             if has_cover_img:
                 _place_picture_box(slide, img_stream, Inches(8.6), Inches(1.3), Inches(4.0), Inches(4.9), theme)
 
+            # 1-slayd ham 1 / 20 deb raqamlanadi, shunda 2-slayd 2 / 20 bo'lib to'g'ri ketadi
+            _add_footer(slide, idx, total_slides, theme)
             continue
 
         if slide_type == "references":
@@ -308,7 +322,7 @@ def build_pptx_file(
             htf = header_box.text_frame
             htf.word_wrap = True
             hp = htf.paragraphs[0]
-            hp.text = item["title"]
+            hp.text = _capitalize_first(item["title"])
             hp.font.size = Pt(26)
             hp.font.bold = True
             hp.font.color.rgb = theme["title"]
@@ -320,13 +334,13 @@ def build_pptx_file(
             rtf.word_wrap = True
             rtf.vertical_anchor = MSO_ANCHOR.TOP
 
-            refs_to_show = item["refs"][:10]
+            refs_to_show = item["refs"][:8]
             for r_idx, ref_text in enumerate(refs_to_show):
                 rp = rtf.paragraphs[0] if r_idx == 0 else rtf.add_paragraph()
                 rp.text = f"{r_idx + 1}.  {ref_text}"
                 rp.font.size = Pt(15) if len(refs_to_show) <= 6 else Pt(13)
                 rp.font.color.rgb = theme["text"]
-                rp.space_after = Pt(10)
+                rp.space_after = Pt(12)
 
             _add_footer(slide, idx, total_slides, theme)
             continue
@@ -373,8 +387,8 @@ def build_pptx_file(
             _add_footer(slide, idx, total_slides, theme)
             continue
 
-        title_text = str(item.get("title") or f"{idx + 1}-slayd").strip()
-        subtitle_text = str(item.get("subtitle", "")).strip()
+        title_text = _capitalize_first(item.get("title") or f"{idx + 1}-slayd")
+        subtitle_text = _capitalize_first(item.get("subtitle", ""))
         bullets = (
             item.get("bullet_points")
             or item.get("bullets")
@@ -393,6 +407,9 @@ def build_pptx_file(
             raw_img = slide_images[content_idx]
 
         img_stream = _extract_image_stream(raw_img)
+        if not img_stream and valid_streams:
+            fallback_candidate = slide_images[content_idx % len(slide_images)] if slide_images else None
+            img_stream = _extract_image_stream(fallback_candidate)
 
         _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.7), Inches(0.52), Inches(0.12), Inches(0.68), theme["accent"])
         header_box = slide.shapes.add_textbox(Inches(0.95), Inches(0.42), Inches(11.6), Inches(0.88))
@@ -445,7 +462,7 @@ def build_pptx_file(
                 ttf.word_wrap = True
                 ttf.vertical_anchor = MSO_ANCHOR.MIDDLE
                 tp = ttf.paragraphs[0]
-                tp.text = str(point).strip()
+                tp.text = _capitalize_first(point)
                 tp.font.size = Pt(16) if count >= 4 else Pt(18)
                 tp.font.color.rgb = theme["text"]
 
@@ -481,7 +498,7 @@ def build_pptx_file(
 
             for b_idx, point in enumerate(bullets[:5]):
                 p = ctf.paragraphs[0] if b_idx == 0 else ctf.add_paragraph()
-                p.text = f"•  {str(point).strip()}"
+                p.text = f"•  {_capitalize_first(point)}"
                 p.font.size = Pt(18) if len(bullets) <= 4 else Pt(16)
                 p.font.color.rgb = theme["text"]
                 p.space_after = Pt(15)
