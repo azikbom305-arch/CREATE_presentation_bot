@@ -18,13 +18,13 @@ MODELS_FALLBACK = [
 class SlideItem(BaseModel):
     title: str = Field(description="Slayd sarlavhasi (oddiy gap ko'rinishida, har bir so'zni bosh harf bilan yozmasdan)")
     bullet_points: list[str] = Field(
-        description="3 tadan 4 tagacha jonli, faktlarga asoslangan, tabiiy inson tilida yozilgan fikrlar"
+        description="2 tadan 4 tagacha (har bir slaydda har xil miqdorda!) jonli, faktlarga asoslangan fikrlar"
     )
     image_query: str = Field(
-        description="Ushbu slayd mazmuniga mos rasm topish uchun ingliz tilidagi 3-5 so'zli tavsif"
+        description="Ushbu slayd mazmuniga mos rasm topish uchun ingliz tilidagi aniq 3-5 so'zli tavsif"
     )
     source: str = Field(
-        description="Ushbu slayddagi ma'lumot olingan manba nomi va havolasi"
+        description="Ushbu slayddagi ma'lumot olingan aniq manba nomi va havolasi"
     )
 
 
@@ -74,29 +74,31 @@ def _generate_sync(
         facts_text += f"{idx}. Manba: {item['source']} ({item['link']})\n   Ma'lumot: {item['snippet']}\n\n"
 
     if not facts_text:
-        facts_text = "Internetdan qo'shimcha manba topilmadi. Real hayotiy misollar va aniq faktlarga tayan."
+        facts_text = "Internetdan qo'shimcha manba topilmadi. Real hayotiy misollar, kitoblar va aniq faktlarga tayan."
 
-    inner_slides_count = max(3, slide_count - 1)
+    # Muqova (1) + Adabiyotlar (1) + Rahmat (1) = 3 ta majburiy slayddan tashqari kontent slaydlar soni
+    inner_slides_count = max(2, slide_count - 3)
 
     prompt = f"""
-    Sen o'z sohasining mutaxassisi bo'lgan real inson — ma'ruzachi va tadqiqotchisan. 
-    Sening vazifang "{topic}" mavzusida {language}da shunday taqdimot matni yozishki, uni o'qigan odam ham, eng kuchli AI-detektor (Turnitin, GPTZero) ham 100% tirik inson yozgan deb topsin (AI ehtimoli 0% chiqsin).
+    Sen o'z sohasining tajribali mutaxassisi — real inson va ma'ruzachisan.
+    Vazifa: "{topic}" mavzusida {language}da shunday tabiiy va jonli taqdimot matni yozki, uni o'qigan odam ham, matn tahlil tizimlari ham 100% tirik inson yozgan deb topsin.
 
     Uslub: {style}
-    Ichki slaydlar soni: Aynan {inner_slides_count} ta slayd (muqovadan tashqari).
+    Ichki slaydlar soni: Aynan {inner_slides_count} ta slayd yarat.
     {avoid_repetition_note}
 
     Internetdan olingan tayanch ma'lumotlar:
     {facts_text}
 
-    INSONIY YOZUV (ANTI-AI) QOIDALARI:
-    1. SHABLON SO'ZLARNI MUTLAQO TAQIQLA: Quyidagi sun'iy intellektga xos siyqasi chiqqan iboralarni hech qachon ishlatma: "zamonaviy dunyoda", "muhim ahamiyatga ega", "shiddat bilan rivojlanmoqda", "kelajak istiqbollari", "xulosa qilib aytganda", "asosiy omillaridan biri", "samarali yechim", "innovatsion yondashuv", "keng imkoniyatlar".
-    2. GAP RITMINI O'ZGARTIR (Burstiness): Hamma punktlarni bir xil uzunlikda yozma! Bitta slaydda bitta juda qisqa, keskin fakt (6-9 so'z), keyin batafsilroq tushuntirish (14-20 so'z), keyin real misol yoki raqam kelsin.
-    3. ANIQ RAQAM VA MISOL ISHLAT: Umumiy falsafiy gaplar o'rniga yillar, foizlar, kompaniya/olim nomlari yoki kundalik hayotdagi aniq holatlarni keltir.
-    4. TABIIY SARLAVHALAR: Sarlavhalarni robotga o'xshab har bir so'zini bosh harf bilan yozma (masalan, "Ma'lumotlar Bazasining Rivojlanishi" EMAS, balki oddiy insondek "Ma'lumotlar bazasi qanday o'zgardi?" yoki "Asosiy muammo nimada?" deb yoz).
-    5. IMLO VA USLUB: Matn {language}ning jonli, adabiy va tabiiy tilida bo'lsin, harf xatolari va tarjima g'alizliklari bo'lmasin.
-    6. image_query maydonini FAQAT INGLIZ TILIDA (3-5 so'z) yoz.
-    7. source maydoniga yuqoridagi manbalardan mos sayt nomi va havolasini yoz.
+    QAT'IY YOZISH QOIDALARI:
+    1. PUNKTLAR SONI HAR XIL BO'LSIN: Hamma slaydda bir xil 3 tadan punkt yozma! Ba'zi slaydda 2 ta chuqur fikr, ba'zisida 4 ta qisqa fakt, ba'zisida 3 ta punkt yoz. Bir xillikni yo'qot.
+    2. GAP RITMINI O'ZGARTIR: Bitta slaydda 5-8 so'zlik qisqa keskin fakt bilan 15-20 so'zlik jonli tushuntirishni aralashtir. Hamma gapni "...kerak", "...shart", "...lozim" deb nasihat ohangida tugatma.
+    3. SHABLON IBORALARNI TAQIQLA: "zamonaviy dunyoda", "muhim ahamiyatga ega", "shiddat bilan rivojlanmoqda", "kelajak istiqbollari", "xulosa qilib aytganda", "asosiy omillaridan biri", "samarali yechim" kabi qolip so'zlarni umuman ishlatma.
+    4. MAVZUDAN CHETGA CHIQMA: Faqat "{topic}" mavzusining o'zini yorit. Yozish texnikasi yoki matn tekshiruvi haqidagi ko'rsatmalarni slayd matniga aralashtirma.
+    5. TABIIY SARLAVHALAR: Sarlavhalarni har bir so'zini bosh harf bilan yozma (oddiy gap yoki savol shaklida yoz).
+    6. TURLI MANBALAR: Har bir slaydning `source` maydoniga yuqoridagi manbalardan har xil sayt nomi va havolalarini yoz, bitta saytni hammasiga takrorlayverma.
+    7. RASM SO'ROVI: `image_query` maydonini FAQAT INGLIZ TILIDA (3-5 so'z), slayd mazmuniga aniq mos tushadigan vizual obyekt nomi bilan yoz (masalan: "ancient manuscripts library desk", "university students laboratory research").
+    8. IMLO: Matn {language}ning adabiy, jonli va imlo xatolarsiz tilida bo'lsin.
     """
 
     last_error = None
