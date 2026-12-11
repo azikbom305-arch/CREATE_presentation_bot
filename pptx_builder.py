@@ -2,7 +2,6 @@ import os
 import io
 import re
 import uuid
-from urllib.parse import urlparse
 from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
@@ -117,7 +116,6 @@ def _place_picture_box(slide, stream, left, top, box_w, box_h, theme):
 
 
 def _clean_human_reference(raw_src: str) -> str:
-    """URL va API izlarini olib tashlab, odam yozgandek toza manba nomiga keltiradi."""
     text = re.sub(r"https?://[^\s\)]+", "", raw_src).strip(" -–—|,()")
     if not text:
         match = re.search(r"https?://([^\s/]+)", raw_src)
@@ -128,7 +126,6 @@ def _clean_human_reference(raw_src: str) -> str:
 
 
 def _add_footer(slide, idx: int, total: int, theme):
-    """Slayd ostiga faqat odam qo'yganidek toza sahifa raqamini yozadi (URL va API yozuvlarisiz)."""
     num_box = slide.shapes.add_textbox(Inches(11.5), Inches(6.95), Inches(1.15), Inches(0.35))
     ntf = num_box.text_frame
     np = ntf.paragraphs[0]
@@ -193,7 +190,6 @@ def build_pptx_file(
 
     lang_labels = _detect_language_texts(main_title, raw_slides)
 
-    # Faqat toza, inson yozgandek manbalar ro'yxatini yig'amiz (Unsplash/Pexels API yozuvlarisiz!)
     references = []
     seen_refs = set()
     for s in raw_slides:
@@ -228,39 +224,75 @@ def build_pptx_file(
         slide_type = item.get("_type", "content")
 
         if slide_type == "cover":
-            _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.8), Inches(1.3), Inches(0.15), Inches(4.9), theme["accent"])
+            _add_rect(slide, MSO_SHAPE.RECTANGLE, Inches(0.8), Inches(1.1), Inches(0.15), Inches(5.3), theme["accent"])
+
+            author_info = kwargs.get("author_info") or {}
+            if not author_info and author_name:
+                author_info = {"full_name": author_name}
+
+            inst = str(author_info.get("institution", "")).strip()
+            subj = str(author_info.get("subject_name", "")).strip()
+            grp = str(author_info.get("group_name", "")).strip()
+            fname = str(author_info.get("full_name", "")).strip()
 
             raw_img = slide_images[0] if len(slide_images) > len(raw_slides) else None
             img_stream = _extract_image_stream(raw_img)
             has_cover_img = bool(img_stream)
             title_w = Inches(7.1) if has_cover_img else Inches(11.3)
 
-            tb = slide.shapes.add_textbox(Inches(1.2), Inches(1.5), title_w, Inches(4.5))
+            top_meta = []
+            if inst:
+                top_meta.append(inst.upper())
+            if subj:
+                top_meta.append(f"«{subj}» fanidan taqdimot")
+
+            title_top = Inches(1.2)
+            if top_meta:
+                meta_box = slide.shapes.add_textbox(Inches(1.2), Inches(1.1), title_w, Inches(0.85))
+                mtf = meta_box.text_frame
+                mtf.word_wrap = True
+                mp = mtf.paragraphs[0]
+                mp.text = "  •  ".join(top_meta)
+                mp.font.size = Pt(14)
+                mp.font.bold = True
+                mp.font.color.rgb = theme["accent"]
+                title_top = Inches(1.95)
+
+            tb = slide.shapes.add_textbox(Inches(1.2), title_top, title_w, Inches(3.1))
             tf = tb.text_frame
             tf.word_wrap = True
             p = tf.paragraphs[0]
             p.text = item["title"]
-            p.font.size = Pt(38)
+            p.font.size = Pt(36)
             p.font.bold = True
             p.font.color.rgb = theme["title"]
 
             if item.get("subtitle"):
                 p_sub = tf.add_paragraph()
                 p_sub.text = item["subtitle"]
-                p_sub.space_before = Pt(20)
-                p_sub.font.size = Pt(19)
+                p_sub.space_before = Pt(14)
+                p_sub.font.size = Pt(18)
                 p_sub.font.color.rgb = theme["muted"]
 
-            if author_name:
-                p_auth = tf.add_paragraph()
-                p_auth.text = f"Tayyorladi: {author_name}"
-                p_auth.space_before = Pt(28)
-                p_auth.font.size = Pt(16)
-                p_auth.font.bold = True
-                p_auth.font.color.rgb = theme["accent"]
+            if fname or grp:
+                author_parts = []
+                if grp:
+                    author_parts.append(grp)
+                if fname:
+                    author_parts.append(fname)
+                author_line = "Bajardi: " + " — ".join(author_parts)
+
+                abox = slide.shapes.add_textbox(Inches(1.2), Inches(5.45), title_w, Inches(0.8))
+                atf = abox.text_frame
+                atf.word_wrap = True
+                ap = atf.paragraphs[0]
+                ap.text = author_line
+                ap.font.size = Pt(16)
+                ap.font.bold = True
+                ap.font.color.rgb = theme["text"]
 
             if has_cover_img:
-                _place_picture_box(slide, img_stream, Inches(8.6), Inches(1.5), Inches(4.0), Inches(4.4), theme)
+                _place_picture_box(slide, img_stream, Inches(8.6), Inches(1.3), Inches(4.0), Inches(4.9), theme)
 
             _add_footer(slide, idx, total_slides, theme)
             continue
